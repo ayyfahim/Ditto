@@ -302,10 +302,12 @@ def seed_database(db_path):
     print(f"Seeded {len(clips)} clips into {db_path}")
 
 
-def write_settings(settings_path, theme_name, show_scrollbar=1, lines_per_row=2):
+def write_settings(settings_path, theme_name, show_scrollbar=1, lines_per_row=2, db_name="Ditto.db"):
     """Write portable Ditto.Settings in UTF-16 LE with BOM as expected by CGetSetOptions."""
+    db_line = f"DBPath3={db_name}\r\n" if db_name else ""
     content = (
         "[Ditto]\r\n"
+        f"{db_line}"
         "ShowStartupMessage=0\r\n"
         "DoNotHideOnDeactivate=1\r\n"
         "UseModernScrollBar=1\r\n"
@@ -386,7 +388,7 @@ def main():
 
     # 1. Bootstrap Ditto once so it creates the official Ditto.db schema
     set_windows_light_mode(False)
-    write_settings(settings_path, "")
+    write_settings(settings_path, "", db_name="")
     proc = subprocess.Popen([ditto_exe], cwd=ditto_dir)
     for _ in range(40):
         if os.path.exists(db_path) and os.path.getsize(db_path) > 0:
