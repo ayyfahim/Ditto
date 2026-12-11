@@ -3,6 +3,7 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <memory>
+#include <vector>
 
 class CTheme;
 
@@ -74,6 +75,17 @@ private:
 
 namespace ModernUI
 {
+	struct ClearTypeLineLayout
+	{
+		CString text;
+		CRect rect;
+		bool isLastLine = false;
+		int matchStart = -1;
+		int matchLen = 0;
+		int matchX = 0;
+		int matchW = 0;
+	};
+
 	bool IsGlassBackdropActive(const CTheme& theme);
 	void ApplyWindowThemeEffects(HWND hWnd, const CTheme& theme, bool forceOpaqueClient = false);
 	void ApplyAppDarkMenuMode(bool isDark);
@@ -109,6 +121,29 @@ namespace ModernUI
 		bool bold,
 		COLORREF color,
 		UINT dtFlags);
+
+	void LayoutClearTypeLines(
+		HDC hdc,
+		const CString& text,
+		const CRect& rcCard,
+		const CRect& rcTextBounds,
+		const CString& fontName,
+		int fontSizePx,
+		bool bold,
+		int maxLines,
+		const CString& searchQuery,
+		std::vector<ClearTypeLineLayout>& outLines,
+		float& outFirstLineCenterY);
+
+	void DrawClearTypeLines(
+		ModernDIBBuffer& buf,
+		const std::vector<ClearTypeLineLayout>& lines,
+		const CRect& clipRect,
+		const CString& fontName,
+		int fontSizePx,
+		bool bold,
+		COLORREF textColor,
+		COLORREF highlightColor);
 
 	float MeasureGdipTextWidth(
 		Gdiplus::Graphics& g,

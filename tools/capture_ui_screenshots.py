@@ -1,10 +1,10 @@
 """Automated Windows UI visual verification harness for Ditto Modern UI.
 
 Launches the built portable Ditto.exe on a Windows runner, seeds a realistic
-clipboard database (starred, sticky, pasted, multi-line, color swatch, group,
-and 35+ clips for scrolling), exercises resizing, scrolling, searching, live
-Windows Light/Dark theme switching, and all modern themes, and captures real
-window screenshots as PNGs.
+clipboard database (starred, sticky, pasted vs unpasted, multi-line, color
+swatch, group, and 40 clips for scrolling), exercises resizing, scrolling to
+bottom, focused search + highlighting, empty search state, live Windows
+Light/Dark switching, and all modern themes, and captures real PNG screenshots.
 """
 
 import ctypes
@@ -22,13 +22,14 @@ import zlib
 
 user32 = ctypes.windll.user32
 gdi32 = ctypes.windll.gdi32
+kernel32 = ctypes.windll.kernel32
+dwmapi = ctypes.windll.dwmapi
 
 # Win32 constants
-SW_SHOW = 5
 WM_SETTEXT = 0x000C
 WM_MOUSEWHEEL = 0x020A
 WM_SETTINGCHANGE = 0x001A
-WM_SETFOCUS = 0x0007
+EM_SETSEL = 0x00B1
 HWND_BROADCAST = 0xFFFF
 SMTO_ABORTIFHUNG = 0x0002
 PW_RENDERFULLCONTENT = 0x00000002
@@ -97,6 +98,16 @@ user32.SendMessageTimeoutW.argtypes = [
 user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.SetForegroundWindow.restype = wintypes.BOOL
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+user32.AttachThreadInput.restype = wintypes.BOOL
+user32.SetFocus.argtypes = [wintypes.HWND]
+user32.SetFocus.restype = wintypes.HWND
+kernel32.GetCurrentThreadId.argtypes = []
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+dwmapi.DwmIsCompositionEnabled.argtypes = [ctypes.POINTER(wintypes.BOOL)]
+dwmapi.DwmIsCompositionEnabled.restype = ctypes.c_long
 
 gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
 gdi32.CreateCompatibleDC.restype = wintypes.HDC
@@ -117,6 +128,22 @@ def send_string_message(hwnd, msg, wparam, text):
     buf = ctypes.create_unicode_buffer(text)
     ptr = ctypes.addressof(buf)
     return user32.SendMessageW(hwnd, msg, wparam, ptr)
+
+
+def focus_window_control(hwnd_target):
+    """Attach thread input and genuinely move keyboard focus to hwnd_target."""
+    pid = wintypes.DWORD(0)
+    target_tid = user32.GetWindowThreadProcessId(hwnd_target, ctypes.byref(pid))
+    my_tid = kernel32.GetCurrentThreadId()
+    attached = False
+    if target_tid and target_tid != my_tid:
+        attached = bool(user32.AttachThreadInput(my_tid, target_tid, True))
+    try:
+        user32.SetForegroundWindow(hwnd_target)
+        user32.SetFocus(hwnd_target)
+    finally:
+        if attached:
+            user32.AttachThreadInput(my_tid, target_tid, False)
 
 
 def write_png_rgb(path, width, height, rgb_bytes):
@@ -220,35 +247,39 @@ def seed_database(db_path):
     cur.execute("DELETE FROM Main")
 
     now = int(time.time())
+    # Tuple: (text, dont_auto_delete, sticky_order, is_group, was_pasted)
+    # Note: In Ditto's schema, unpasted clips have lastPasteDate == lDate; pasted clips have lastPasteDate > lDate.
     clips = [
-        ("261-015-511@buft.edu.bd", 1, 300.0, 0, now + 10),
-        ("saifulislamfahimsawda", 1, 200.0, 0, now + 9),
-        ("youtube.com/@TheIronDisciplineDoctrine", 1, 100.0, 0, now + 8),
-        ("Skip to content\r\n\u00bb ayyfahim/Ditto \u2014 clipboard manager", 0, 0.0, 0, 0),
+        ("261-015-511@buft.edu.bd", 1, 300.0, 0, True),
+        ("saifulislamfahimsawda", 1, 200.0, 0, True),
+        ("youtube.com/@TheIronDisciplineDoctrine", 1, 100.0, 0, False),
+        ("Skip to content\r\n\u00bb ayyfahim/Ditto \u2014 clipboard manager", 0, 0.0, 0, False),
         (
             "https://github.com/sabrogden/Ditto Hey, I want a proper theme for the UI redesign for this. "
             "It should match my Windows automatic light or dark mode cleanly with zero scroll or resize bugs.",
             0,
             0.0,
             0,
-            0,
+            False,
         ),
-        ("#0A84FF", 0, 0.0, 0, 0),
-        ("Work Snippets", 0, 0.0, 1, 0),
-        ("in:description", 0, 0.0, 0, 0),
-        ("https://github.com/ayyfahim/Ditto", 0, 0.0, 0, now + 2),
-        ("git push origin modern-ui --force-with-lease", 0, 0.0, 0, 0),
-        ("msbuild CP_Main_10.sln /p:Configuration=Release /p:Platform=x64 /m", 0, 0.0, 0, 0),
-        ("#30D158", 0, 0.0, 0, 0),
-        ("const theme = CGetSetOptions::m_Theme;\r\nModernUI::ApplyWindowThemeEffects(m_hWnd, theme);", 0, 0.0, 0, 0),
+        ("#0A84FF", 0, 0.0, 0, False),
+        ("Work Snippets", 0, 0.0, 1, False),
+        ("in:description", 0, 0.0, 0, False),
+        ("https://github.com/ayyfahim/Ditto", 0, 0.0, 0, True),
+        ("git push origin modern-ui --force-with-lease", 0, 0.0, 0, False),
+        ("msbuild CP_Main_10.sln /p:Configuration=Release /p:Platform=x64 /m", 0, 0.0, 0, False),
+        ("#30D158", 0, 0.0, 0, False),
+        ("const theme = CGetSetOptions::m_Theme;\r\nModernUI::ApplyWindowThemeEffects(m_hWnd, theme);", 0, 0.0, 0, False),
     ]
 
     for i in range(14, 42):
-        clips.append((f"Sample clipboard entry #{i} \u2014 verifying smooth vertical scrolling and crisp typography", 0, 0.0, 0, 0))
+        clips.append((f"Sample clipboard entry #{i} \u2014 verifying smooth vertical scrolling and crisp typography", 0, 0.0, 0, False))
 
     total = len(clips)
-    for idx, (text, dont_del, sticky, is_grp, pasted) in enumerate(clips):
+    for idx, (text, dont_del, sticky, is_grp, was_pasted) in enumerate(clips):
         clip_order = float(total - idx) * 10.0
+        l_date = now - idx
+        last_paste_date = (now + 10) if was_pasted else l_date
         cur.execute(
             """
             INSERT INTO Main (
@@ -258,7 +289,7 @@ def seed_database(db_path):
                 MoveToGroupShortCut, GlobalMoveToGroupShortCut
             ) VALUES (?, ?, 0, ?, ?, ?, -1, '', ?, ?, 0, ?, ?, 0.0, 0, 0)
             """,
-            (now - idx, text, dont_del, idx + 1000, is_grp, clip_order, clip_order, pasted, sticky),
+            (l_date, text, dont_del, idx + 1000, is_grp, clip_order, clip_order, last_paste_date, sticky),
         )
         main_id = cur.lastrowid
         cur.execute(
@@ -271,7 +302,8 @@ def seed_database(db_path):
     print(f"Seeded {len(clips)} clips into {db_path}")
 
 
-def write_ini(ini_path, theme_name, show_scrollbar=1, lines_per_row=2):
+def write_settings(settings_path, theme_name, show_scrollbar=1, lines_per_row=2):
+    """Write portable Ditto.Settings in UTF-16 LE with BOM as expected by CGetSetOptions."""
     content = (
         "[Ditto]\r\n"
         "ShowStartupMessage=0\r\n"
@@ -286,7 +318,7 @@ def write_ini(ini_path, theme_name, show_scrollbar=1, lines_per_row=2):
         "QuickPastePoint=120,80\r\n"
         "Position=3\r\n"
     )
-    with open(ini_path, "w", encoding="utf-8") as f:
+    with open(settings_path, "w", encoding="utf-16") as f:
         f.write(content)
 
 
@@ -330,6 +362,11 @@ def main():
         print("Usage: capture_ui_screenshots.py <portable_zip> <output_dir>")
         sys.exit(1)
 
+    winver = sys.getwindowsversion()
+    dwm_enabled = wintypes.BOOL(False)
+    dwmapi.DwmIsCompositionEnabled(ctypes.byref(dwm_enabled))
+    print(f"Runner Windows version: {winver.major}.{winver.minor}.{winver.build}, DWM composition={bool(dwm_enabled.value)}")
+
     zip_path = os.path.abspath(sys.argv[1])
     out_dir = os.path.abspath(sys.argv[2])
     os.makedirs(out_dir, exist_ok=True)
@@ -344,12 +381,12 @@ def main():
 
     ditto_dir = os.path.join(work_dir, "Ditto")
     ditto_exe = os.path.join(ditto_dir, "Ditto.exe")
-    ini_path = os.path.join(ditto_dir, "Ditto.ini")
+    settings_path = os.path.join(ditto_dir, "Ditto.Settings")
     db_path = os.path.join(ditto_dir, "Ditto.db")
 
     # 1. Bootstrap Ditto once so it creates the official Ditto.db schema
     set_windows_light_mode(False)
-    write_ini(ini_path, "")
+    write_settings(settings_path, "")
     proc = subprocess.Popen([ditto_exe], cwd=ditto_dir)
     for _ in range(40):
         if os.path.exists(db_path) and os.path.getsize(db_path) > 0:
@@ -363,22 +400,22 @@ def main():
 
     seed_database(db_path)
 
-    # 2. Test 1-5: Auto mode (Theme2="") starting in Windows Dark mode
+    # 2. Test 1-6: Auto mode (Theme2="") starting in Windows Dark mode
     set_windows_light_mode(False)
-    write_ini(ini_path, "")
+    write_settings(settings_path, "", show_scrollbar=1)
     proc, hwnd = launch_and_open(ditto_exe)
     try:
-        # 01: macOS Auto Dark initial view
+        # 01: macOS Auto Dark initial view (with visible vertical scrollbar & mixed indicators)
         capture_window_png(hwnd, os.path.join(out_dir, "01_macos_auto_dark.png"))
 
-        # 02: Incremental live resize stress test (reproduces image_2.png smearing bug if present)
+        # 02: Incremental live resize stress test (verifies zero badge smearing or horizontal scrollbar)
         for w in [510, 540, 580, 620, 660, 700, 650, 590, 640]:
             user32.MoveWindow(hwnd, 80, 60, w, 560, True)
             time.sleep(0.08)
         time.sleep(0.4)
         capture_window_png(hwnd, os.path.join(out_dir, "02_macos_dark_resized.png"))
 
-        # 03: Scroll test via WM_MOUSEWHEEL on the list control
+        # 03: Scroll to very bottom via WM_MOUSEWHEEL (verifies last row isn't clipped & thumb hits bottom)
         hwnd_list = user32.FindWindowExW(hwnd, 0, "SysListView32", None)
         if hwnd_list:
             rc_list = RECT()
@@ -386,61 +423,81 @@ def main():
             cx = (rc_list.left + rc_list.right) // 2
             cy = (rc_list.top + rc_list.bottom) // 2
             lparam = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
-            for _ in range(8):
+            for _ in range(18):
                 wparam = ((-WHEEL_DELTA) & 0xFFFF) << 16
                 user32.SendMessageW(hwnd_list, WM_MOUSEWHEEL, wparam, lparam)
-                time.sleep(0.05)
+                time.sleep(0.04)
             time.sleep(0.4)
-        capture_window_png(hwnd, os.path.join(out_dir, "03_macos_dark_scrolled.png"))
+        capture_window_png(hwnd, os.path.join(out_dir, "03_macos_dark_scrolled_bottom.png"))
 
-        # 04: Search box typing + highlight test
+        # 04: Focused search box + multi-line/single-line highlight + empty list area below results
         hwnd_edit = user32.FindWindowExW(hwnd, 0, "Edit", None)
         if hwnd_edit:
-            user32.SendMessageW(hwnd_edit, WM_SETFOCUS, 0, 0)
+            focus_window_control(hwnd_edit)
             send_string_message(hwnd_edit, WM_SETTEXT, 0, "github")
+            user32.SendMessageW(hwnd_edit, EM_SETSEL, 6, 6)
             time.sleep(0.7)
         capture_window_png(hwnd, os.path.join(out_dir, "04_macos_dark_search.png"))
 
-        # 05: Clear search, then LIVE switch Windows from Dark -> Light while open!
+        # 05: Empty search state ("No matching clips")
+        if hwnd_edit:
+            focus_window_control(hwnd_edit)
+            send_string_message(hwnd_edit, WM_SETTEXT, 0, "zzzznotfound")
+            user32.SendMessageW(hwnd_edit, EM_SETSEL, 12, 12)
+            time.sleep(0.7)
+        capture_window_png(hwnd, os.path.join(out_dir, "05_macos_dark_empty_search.png"))
+
+        # 06: Clear search, focus list, then LIVE switch Windows Dark -> Light while open!
         if hwnd_edit:
             send_string_message(hwnd_edit, WM_SETTEXT, 0, "")
             time.sleep(0.5)
+        if hwnd_list:
+            focus_window_control(hwnd_list)
         user32.MoveWindow(hwnd, 100, 60, 480, 540, True)
         set_windows_light_mode(True)
         send_string_message(hwnd, WM_SETTINGCHANGE, 0, "ImmersiveColorSet")
         time.sleep(1.2)
-        capture_window_png(hwnd, os.path.join(out_dir, "05_macos_auto_light_live.png"))
+        capture_window_png(hwnd, os.path.join(out_dir, "06_macos_auto_light_live.png"))
     finally:
         stop_ditto(ditto_exe, proc)
 
-    # 3. Test 6: Win11 Fluent Dark (and resize test!)
+    # 3. Test 7: Win11 Fluent Dark (with resize test)
     set_windows_light_mode(False)
-    write_ini(ini_path, "Win11 Fluent Dark")
+    write_settings(settings_path, "Win11 Fluent Dark", show_scrollbar=1)
     proc, hwnd = launch_and_open(ditto_exe)
     try:
         for w in [520, 580, 640, 560]:
             user32.MoveWindow(hwnd, 100, 60, w, 540, True)
             time.sleep(0.08)
         time.sleep(0.4)
-        capture_window_png(hwnd, os.path.join(out_dir, "06_win11_fluent_dark.png"))
+        capture_window_png(hwnd, os.path.join(out_dir, "07_win11_fluent_dark.png"))
     finally:
         stop_ditto(ditto_exe, proc)
 
-    # 4. Test 7: Win11 Fluent Light
+    # 4. Test 8: Win11 Fluent Light
     set_windows_light_mode(True)
-    write_ini(ini_path, "Win11 Fluent Light")
+    write_settings(settings_path, "Win11 Fluent Light", show_scrollbar=1)
     proc, hwnd = launch_and_open(ditto_exe)
     try:
-        capture_window_png(hwnd, os.path.join(out_dir, "07_win11_fluent_light.png"))
+        capture_window_png(hwnd, os.path.join(out_dir, "08_win11_fluent_light.png"))
     finally:
         stop_ditto(ditto_exe, proc)
 
-    # 5. Test 8: macOS Glass Dark
+    # 5. Test 9: macOS Glass Dark
     set_windows_light_mode(False)
-    write_ini(ini_path, "macOS Glass Dark")
+    write_settings(settings_path, "macOS Glass Dark", show_scrollbar=1)
     proc, hwnd = launch_and_open(ditto_exe)
     try:
-        capture_window_png(hwnd, os.path.join(out_dir, "08_macos_glass_dark.png"))
+        capture_window_png(hwnd, os.path.join(out_dir, "09_macos_glass_dark.png"))
+    finally:
+        stop_ditto(ditto_exe, proc)
+
+    # 6. Test 10: macOS Glass Light
+    set_windows_light_mode(True)
+    write_settings(settings_path, "macOS Glass Light", show_scrollbar=1)
+    proc, hwnd = launch_and_open(ditto_exe)
+    try:
+        capture_window_png(hwnd, os.path.join(out_dir, "10_macos_glass_light.png"))
     finally:
         stop_ditto(ditto_exe, proc)
 

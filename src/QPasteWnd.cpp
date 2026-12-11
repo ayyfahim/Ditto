@@ -761,7 +761,7 @@ void CQPasteWnd::MoveControls()
 				m_rcListVisible.left,
 				m_rcListVisible.top,
 				listW + extraSize,
-				listH + extraSize + 1,
+				listH,
 				FALSE);
 
 			if (hideNativeScrollbar)
@@ -780,11 +780,11 @@ void CQPasteWnd::MoveControls()
 				m_lstHeader.SetWindowRgn(NULL, FALSE);
 			}
 
-			// Match column 0 width strictly to visible client width so SB_HORZ never activates
+			// Match column 0 width strictly inside visible client width so SB_HORZ never activates
 			CRect rcListClient;
 			m_lstHeader.GetClientRect(&rcListClient);
 			int colW = hideNativeScrollbar ? listW : static_cast<int>(rcListClient.Width());
-			colW = (std::max)(1, colW - 1);
+			colW = (std::max)(1, colW - 2);
 			if (m_lstHeader.GetColumnWidth(0) != colW)
 			{
 				m_lstHeader.SetColumnWidth(0, colW);
@@ -6641,6 +6641,18 @@ LRESULT CQPasteWnd::OnSetListCount(WPARAM wParam, LPARAM lParam)
 
 	MoveControls();
 
+	if (CGetSetOptions::m_Theme.IsModernStyle() && CGetSetOptions::m_useModernScrollBar)
+	{
+		if ((int)wParam > 0 && !m_noSearchResults)
+		{
+			m_modernScrollBar.Show(false);
+		}
+		else
+		{
+			m_modernScrollBar.Hide(false);
+		}
+	}
+
 	return TRUE;
 }
 
@@ -8905,6 +8917,12 @@ void CQPasteWnd::ApplyModernWindowTheme()
 	ModernUI::ApplyWindowThemeEffects(m_hWnd, theme);
 	ModernUI::ApplyControlTheme(m_lstHeader.m_hWnd, theme.IsDarkTheme());
 	ModernUI::ApplyControlTheme(m_GroupTree.m_hWnd, theme.IsDarkTheme());
+	if (::IsWindow(m_lstHeader.m_hWnd))
+	{
+		m_lstHeader.SetBkColor(theme.MainWindowBG());
+		m_lstHeader.SetTextBkColor(theme.MainWindowBG());
+		m_lstHeader.SetTextColor(theme.ListBoxOddRowsText());
+	}
 	SetCurrentTransparency();
 	if (::IsWindow(m_search.m_hWnd))
 	{

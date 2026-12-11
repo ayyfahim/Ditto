@@ -73,3 +73,5 @@ Debug/portable
 /FocusHighlight
 /focusdll
 /x64
+__pycache__/
+*.pyc

@@ -330,6 +330,23 @@ namespace ModernUI
 			return false;
 		}
 
+		DWORD enableTransparency = 1;
+		DWORD dataSize = sizeof(enableTransparency);
+		if (::RegGetValueW(
+				HKEY_CURRENT_USER,
+				L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+				L"EnableTransparency",
+				RRF_RT_REG_DWORD,
+				nullptr,
+				&enableTransparency,
+				&dataSize) == ERROR_SUCCESS)
+		{
+			if (enableTransparency == 0)
+			{
+				return false;
+			}
+		}
+
 		return true;
 	}
 
@@ -591,6 +608,330 @@ namespace ModernUI
 		::DeleteObject(hFont);
 
 		buf.ForceOpaqueAlpha(&rect);
+	}
+
+	void LayoutClearTypeLines(
+		HDC hdc,
+		const CString& text,
+		const CRect& rcCard,
+		const CRect& rcTextBounds,
+		const CString& fontName,
+		int fontSizePx,
+		bool bold,
+		int maxLines,
+		const CString& searchQuery,
+		std::vector<ClearTypeLineLayout>& outLines,
+		float& outFirstLineCenterY)
+	{
+		outLines.clear();
+		outFirstLineCenterY = static_cast<float>(rcCard.top) + static_cast<float>(rcCard.Height()) * 0.5f;
+
+		if (hdc == NULL || text.IsEmpty() || rcTextBounds.Width() <= 2 || rcCard.Height() <= 2)
+		{
+			return;
+		}
+
+		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold);
+		if (hFont == NULL)
+		{
+			return;
+		}
+		HFONT hBoldFont = (!searchQuery.IsEmpty() && !bold)
+			? CreateResolvedGdiFont(fontName, fontSizePx, true)
+			: NULL;
+
+		HFONT hOldFont = static_cast<HFONT>(::SelectObject(hdc, hFont));
+
+		TEXTMETRICW tm = {};
+		::GetTextMetricsW(hdc, &tm);
+		const int lineH = (std::max)(1, static_cast<int>(tm.tmHeight + tm.tmExternalLeading));
+		const int availW = (std::max)(1, static_cast<int>(rcTextBounds.Width()));
+		const int clampedMaxLines = (std::max)(1, maxLines);
+
+		std::vector<CString> rawLines;
+		rawLines.reserve(static_cast<size_t>(clampedMaxLines));
+
+		if (clampedMaxLines == 1)
+		{
+			rawLines.push_back(text);
+		}
+		else
+		{
+			int pos = 0;
+			const int len = text.GetLength();
+			while (static_cast<int>(rawLines.size()) < clampedMaxLines && pos < len)
+			{
+				if (static_cast<int>(rawLines.size()) == clampedMaxLines - 1)
+				{
+					CString rem = text.Mid(pos);
+					rem.Replace(_T("\r\n"), _T(" "));
+					rem.Replace(_T("\n"), _T(" "));
+					rem.Replace(_T("\r"), _T(" "));
+					rem.TrimLeft(_T(" "));
+					if (!rem.IsEmpty())
+					{
+						rawLines.push_back(rem);
+					}
+					break;
+				}
+
+				int segEnd = pos;
+				while (segEnd < len && text[segEnd] != _T('\r') && text[segEnd] != _T('\n'))
+				{
+					++segEnd;
+				}
+
+				const int segLen = segEnd - pos;
+				if (segLen == 0)
+				{
+					if (text[pos] == _T('\r') && (pos + 1) < len && text[pos + 1] == _T('\n'))
+					{
+						pos += 2;
+					}
+					else
+					{
+						pos += 1;
+					}
+					continue;
+				}
+
+				int nFit = 0;
+				SIZE sz = {};
+				if (!::GetTextExtentExPointW(hdc, static_cast<LPCTSTR>(text) + pos, segLen, availW, &nFit, NULL, &sz))
+				{
+					nFit = segLen;
+				}
+
+				if (nFit >= segLen)
+				{
+					rawLines.push_back(text.Mid(pos, segLen));
+					pos = segEnd;
+					if (pos < len)
+					{
+						if (text[pos] == _T('\r') && (pos + 1) < len && text[pos + 1] == _T('\n'))
+						{
+							pos += 2;
+						}
+						else
+						{
+							pos += 1;
+						}
+					}
+				}
+				else
+				{
+					nFit = (std::max)(1, nFit);
+					int breakLen = nFit;
+					int skipAfter = 0;
+					const int minBreak = nFit / 3;
+					for (int k = nFit; k > minBreak; --k)
+					{
+						const TCHAR ch = text[pos + k - 1];
+						if (ch == _T(' ') || ch == _T('\t'))
+						{
+							breakLen = k - 1;
+							skipAfter = 1;
+							break;
+						}
+						if (ch == _T('-') || ch == _T('/') || ch == _T('\\'))
+						{
+							breakLen = k;
+							skipAfter = 0;
+							break;
+						}
+					}
+					if (breakLen <= 0)
+					{
+						breakLen = nFit;
+						skipAfter = 0;
+					}
+
+					rawLines.push_back(text.Mid(pos, breakLen));
+					pos += breakLen + skipAfter;
+					while (pos < segEnd && text[pos] == _T(' '))
+					{
+						++pos;
+					}
+				}
+			}
+		}
+
+		const int numLines = static_cast<int>(rawLines.size());
+		if (numLines > 0)
+		{
+			int lineGap = (numLines > 1) ? (std::max)(1, fontSizePx / 6) : 0;
+			int totalH = numLines * lineH + (numLines - 1) * lineGap;
+			if (totalH > static_cast<int>(rcCard.Height()) - 4)
+			{
+				lineGap = 0;
+				totalH = numLines * lineH;
+			}
+
+			int startY = static_cast<int>(rcCard.top) + (static_cast<int>(rcCard.Height()) - totalH) / 2;
+			startY = (std::max)(static_cast<int>(rcCard.top) + 2, startY);
+			outFirstLineCenterY = static_cast<float>(startY) + static_cast<float>(lineH) * 0.5f;
+
+			CString lowerQuery = searchQuery;
+			lowerQuery.MakeLower();
+
+			outLines.reserve(rawLines.size());
+			for (int i = 0; i < numLines; ++i)
+			{
+				ClearTypeLineLayout line;
+				line.text = rawLines[static_cast<size_t>(i)];
+				line.isLastLine = (i == numLines - 1);
+
+				const int lineTop = startY + i * (lineH + lineGap);
+				const int lineBot = (std::min)(static_cast<int>(rcCard.bottom) - 1, lineTop + lineH);
+				line.rect = CRect(rcTextBounds.left, lineTop, rcTextBounds.right, (std::max)(lineTop + 1, lineBot));
+
+				if (!lowerQuery.IsEmpty() && !line.text.IsEmpty())
+				{
+					CString lowerLine = line.text;
+					lowerLine.MakeLower();
+					const int idx = lowerLine.Find(lowerQuery);
+					if (idx >= 0)
+					{
+						SIZE szPre = {};
+						if (idx > 0)
+						{
+							::GetTextExtentPoint32W(hdc, static_cast<LPCTSTR>(line.text), idx, &szPre);
+						}
+
+						if (szPre.cx < line.rect.Width() - 10)
+						{
+							HFONT prevF = NULL;
+							if (hBoldFont != NULL)
+							{
+								prevF = static_cast<HFONT>(::SelectObject(hdc, hBoldFont));
+							}
+
+							SIZE szHit = {};
+							::GetTextExtentPoint32W(
+								hdc,
+								static_cast<LPCTSTR>(line.text) + idx,
+								lowerQuery.GetLength(),
+								&szHit);
+
+							if (prevF != NULL)
+							{
+								::SelectObject(hdc, prevF);
+							}
+
+							line.matchStart = idx;
+							line.matchLen = lowerQuery.GetLength();
+							line.matchX = static_cast<int>(line.rect.left) + static_cast<int>(szPre.cx);
+							line.matchW = (std::min)(
+								static_cast<int>(szHit.cx),
+								(std::max)(0, static_cast<int>(line.rect.right) - line.matchX));
+						}
+					}
+				}
+
+				outLines.push_back(line);
+			}
+		}
+
+		::SelectObject(hdc, hOldFont);
+		if (hBoldFont != NULL)
+		{
+			::DeleteObject(hBoldFont);
+		}
+		::DeleteObject(hFont);
+	}
+
+	void DrawClearTypeLines(
+		ModernDIBBuffer& buf,
+		const std::vector<ClearTypeLineLayout>& lines,
+		const CRect& clipRect,
+		const CString& fontName,
+		int fontSizePx,
+		bool bold,
+		COLORREF textColor,
+		COLORREF highlightColor)
+	{
+		if (!buf.IsValid() || lines.empty() || clipRect.Width() <= 1 || clipRect.Height() <= 1)
+		{
+			return;
+		}
+
+		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold);
+		if (hFont == NULL)
+		{
+			return;
+		}
+		HFONT hBoldFont = bold ? NULL : CreateResolvedGdiFont(fontName, fontSizePx, true);
+
+		HDC hdc = buf.DC();
+		HFONT hOldFont = static_cast<HFONT>(::SelectObject(hdc, hFont));
+		const int oldBk = ::SetBkMode(hdc, TRANSPARENT);
+		const COLORREF oldCol = ::SetTextColor(hdc, textColor);
+
+		for (size_t i = 0; i < lines.size(); ++i)
+		{
+			const ClearTypeLineLayout& line = lines[i];
+			if (line.text.IsEmpty() || line.rect.Width() <= 1 || line.rect.Height() <= 1)
+			{
+				continue;
+			}
+
+			const UINT lastFlag = line.isLastLine ? DT_END_ELLIPSIS : 0;
+			const UINT baseFlags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+
+			if (line.matchStart < 0 || line.matchLen <= 0)
+			{
+				CRect rc(line.rect);
+				::DrawTextW(hdc, line.text, line.text.GetLength(), &rc, baseFlags | lastFlag);
+			}
+			else
+			{
+				const CString pre = line.text.Left(line.matchStart);
+				const CString hit = line.text.Mid(line.matchStart, line.matchLen);
+				const CString post = line.text.Mid(line.matchStart + line.matchLen);
+
+				int curX = line.rect.left;
+				if (!pre.IsEmpty())
+				{
+					CRect rcPre(curX, line.rect.top, (std::min)(static_cast<int>(line.rect.right), line.matchX + 1), line.rect.bottom);
+					::DrawTextW(hdc, pre, pre.GetLength(), &rcPre, baseFlags);
+					curX = line.matchX;
+				}
+
+				if (curX < line.rect.right && !hit.IsEmpty())
+				{
+					if (hBoldFont != NULL)
+					{
+						::SelectObject(hdc, hBoldFont);
+					}
+					::SetTextColor(hdc, highlightColor);
+					CRect rcHit(curX, line.rect.top, line.rect.right, line.rect.bottom);
+					::DrawTextW(hdc, hit, hit.GetLength(), &rcHit, baseFlags | DT_END_ELLIPSIS);
+					if (hBoldFont != NULL)
+					{
+						::SelectObject(hdc, hFont);
+					}
+					::SetTextColor(hdc, textColor);
+					curX = line.matchX + line.matchW;
+				}
+
+				if (!post.IsEmpty() && curX < line.rect.right)
+				{
+					CRect rcPost(curX, line.rect.top, line.rect.right, line.rect.bottom);
+					::DrawTextW(hdc, post, post.GetLength(), &rcPost, baseFlags | lastFlag);
+				}
+			}
+		}
+
+		::SetTextColor(hdc, oldCol);
+		::SetBkMode(hdc, oldBk);
+		::SelectObject(hdc, hOldFont);
+		if (hBoldFont != NULL)
+		{
+			::DeleteObject(hBoldFont);
+		}
+		::DeleteObject(hFont);
+
+		buf.ForceOpaqueAlpha(&clipRect);
 	}
 
 	float MeasureGdipTextWidth(

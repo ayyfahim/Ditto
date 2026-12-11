@@ -15,6 +15,8 @@
 #include "GdiImageDrawer.h"
 #include "DPI.h"
 
+class ModernDIBBuffer;
+
 #define NM_SEARCH_ENTER_PRESSED		WM_USER+0x100
 #define NM_RIGHT					WM_USER+0x101
 #define NM_LEFT						WM_USER+0x102
@@ -210,7 +212,7 @@ protected:
 	//{{AFX_MSG(CQListCtrl)
 	afx_msg void OnKeydown(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult);
-	void DrawCopiedColorCode(CString& csText, CRect& rcText, CDC* pDC);
+	void DrawCopiedColorCode(CString& csText, CRect& rcText, CDC* pDC, ModernDIBBuffer* pModernBuf = NULL);
 	afx_msg void OnSysKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
