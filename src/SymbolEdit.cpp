@@ -6,6 +6,8 @@
 #include "cp_main.h"
 #include "QListCtrl.h"
 #include "..\Shared\TextConvert.h"
+#include "ModernUI.h"
+#include <algorithm>
 
 // CSymbolEdit
 
@@ -440,6 +442,12 @@ void CSymbolEdit::SetPromptFont(const LOGFONT* lpLogFont, BOOL redraw)
 
 void CSymbolEdit::RecalcLayout()
 {
+	if (CGetSetOptions::m_Theme.IsModernStyle() && m_windowDpi != NULL)
+	{
+		SetMargins(m_windowDpi->Scale(2), m_windowDpi->Scale(38));
+		return;
+	}
+
 	int width = GetSystemMetrics(SM_CXSMICON);
 
 	if (m_hSymbolIcon)
@@ -458,6 +466,138 @@ void CSymbolEdit::RecalcLayout()
 
 void CSymbolEdit::OnPaint()
 {
+	if (CGetSetOptions::m_Theme.IsModernStyle() && m_windowDpi != NULL)
+	{
+		CPaintDC dc(this);
+		CRect rect;
+		GetClientRect(&rect);
+		if (rect.Width() <= 0 || rect.Height() <= 0)
+		{
+			return;
+		}
+
+		const CTheme& theme = CGetSetOptions::m_Theme;
+		const float scale = (std::max)(1.0f, static_cast<float>(m_windowDpi->GetDPI()) / 96.0f);
+		const bool focused = (this == GetFocus());
+		const COLORREF bg = focused ? theme.SearchTextBoxFocusBG() : theme.SearchBoxBG();
+
+		CString text;
+		GetWindowText(text);
+
+		DWORD margins = GetMargins();
+		CRect textRect(rect);
+		textRect.left += LOWORD(margins);
+		textRect.right -= HIWORD(margins);
+
+		ModernDIBBuffer buf(dc.m_hDC, rect.Width(), rect.Height());
+		if (buf.IsValid())
+		{
+			buf.ClearPremultiplied(ModernUI::ToGdipColor(bg, 255));
+
+			if (!text.IsEmpty())
+			{
+				CDC* pMemDC = CDC::FromHandle(buf.DC());
+				CFont* oldFont = pMemDC->SelectObject(GetFont());
+				COLORREF oldColor = pMemDC->SetTextColor(theme.SearchTextBoxFocusText());
+				int oldBk = pMemDC->SetBkMode(TRANSPARENT);
+
+				pMemDC->DrawText(text, textRect, DT_SINGLELINE | DT_INTERNAL | DT_EDITCONTROL | DT_NOPREFIX);
+
+				pMemDC->SetBkMode(oldBk);
+				pMemDC->SetTextColor(oldColor);
+				pMemDC->SelectObject(oldFont);
+				buf.ForceOpaqueAlpha(&rect);
+			}
+
+			{
+				ModernGraphicsScope gs(buf);
+				if (gs.IsValid())
+				{
+					Gdiplus::Graphics& g = gs.G();
+
+					if (text.IsEmpty() && !m_strPromptText.IsEmpty())
+					{
+						CRect promptRect(rect);
+						promptRect.left += LOWORD(margins);
+						promptRect.right -= m_windowDpi->Scale(focused ? 20 : 4);
+						LOGFONT lf = {};
+						if (GetFont() != NULL)
+						{
+							GetFont()->GetLogFont(&lf);
+						}
+						const float promptPx = (lf.lfHeight != 0)
+							? static_cast<float>(abs(lf.lfHeight))
+							: (14.0f * scale);
+						ModernUI::DrawGdipText(
+							g,
+							m_strPromptText,
+							ModernUI::ToRectF(promptRect),
+							theme.FontFamily(),
+							promptPx,
+							false,
+							ModernUI::ToGdipColor(theme.SearchBoxPlaceholder(), 255),
+							Gdiplus::StringAlignmentNear,
+							Gdiplus::StringAlignmentCenter,
+							true,
+							true,
+							false);
+					}
+
+					int right = rect.right;
+					const int btnW = m_windowDpi->Scale(18);
+					if (text.GetLength() > 0 || focused)
+					{
+						m_searchesButtonRect.SetRect(right - btnW, 0, right, rect.bottom);
+						right -= btnW;
+
+						const float iconSz = 12.0f * scale;
+						Gdiplus::RectF btnF = ModernUI::ToRectF(m_searchesButtonRect);
+						if (m_mouseHoveringOverSearches || m_mouseDownOnSearches)
+						{
+							const float pad = 1.0f * scale;
+							Gdiplus::RectF pill(btnF.X + pad, btnF.Y + (btnF.Height - btnW + 2 * pad) * 0.5f, btnW - 2 * pad, btnW - 2 * pad);
+							ModernUI::FillRoundedRect(g, pill, pill.Width * 0.5f, ModernUI::ToGdipColor(theme.IconHoverBG(), 255));
+						}
+						Gdiplus::RectF ico(btnF.X + (btnF.Width - iconSz) * 0.5f, btnF.Y + (btnF.Height - iconSz) * 0.5f, iconSz, iconSz);
+						ModernUI::DrawVectorIcon(g, ModernIcon::ChevronDown, ico, ModernUI::ToGdipColor(theme.IconColor(), 255), 1.45f * scale);
+					}
+					else
+					{
+						m_searchesButtonRect.SetRectEmpty();
+					}
+
+					if (text.GetLength() > 0)
+					{
+						m_closeButtonRect.SetRect(right - btnW, 0, right, rect.bottom);
+						const float iconSz = 11.0f * scale;
+						Gdiplus::RectF btnF = ModernUI::ToRectF(m_closeButtonRect);
+						if (m_mouseHoveringOverClose || m_mouseDownOnClose)
+						{
+							const float pad = 1.0f * scale;
+							Gdiplus::RectF pill(btnF.X + pad, btnF.Y + (btnF.Height - btnW + 2 * pad) * 0.5f, btnW - 2 * pad, btnW - 2 * pad);
+							ModernUI::FillRoundedRect(g, pill, pill.Width * 0.5f, ModernUI::ToGdipColor(theme.IconHoverBG(), 255));
+						}
+						Gdiplus::RectF ico(btnF.X + (btnF.Width - iconSz) * 0.5f, btnF.Y + (btnF.Height - iconSz) * 0.5f, iconSz, iconSz);
+						ModernUI::DrawVectorIcon(g, ModernIcon::Clear, ico, ModernUI::ToGdipColor(theme.IconColor(), 255), 1.45f * scale);
+					}
+					else
+					{
+						m_closeButtonRect.SetRectEmpty();
+					}
+				}
+			}
+
+			buf.BlitTo(dc.m_hDC, 0, 0);
+		}
+
+		if (text != m_lastTextOnPaint && text == _T(""))
+		{
+			::SetWindowPos(m_hWnd, NULL, 0, 0, 0, 0, SWP_DRAWFRAME | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+		}
+		m_lastTextOnPaint = text;
+		return;
+	}
+
 	CPaintDC dc(this);
 
 	CRect rect;
@@ -607,7 +747,15 @@ HBRUSH CSymbolEdit::CtlColor(CDC* pDC, UINT n)
 {
 	COLORREF color = -1;	
 
-	if (::GetFocus() == m_hWnd)
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		pDC->SetTextColor(CGetSetOptions::m_Theme.SearchTextBoxFocusText());
+		color = (::GetFocus() == m_hWnd)
+			? CGetSetOptions::m_Theme.SearchTextBoxFocusBG()
+			: CGetSetOptions::m_Theme.SearchBoxBG();
+		pDC->SetBkColor(color);
+	}
+	else if (::GetFocus() == m_hWnd)
 	{
 		pDC->SetTextColor(CGetSetOptions::m_Theme.SearchTextBoxFocusText());
 		pDC->SetBkColor(CGetSetOptions::m_Theme.SearchTextBoxFocusBG());
@@ -643,9 +791,17 @@ void CSymbolEdit::OnSetFocus(CWnd* pOldWnd)
 		{
 			pWnd->SendMessage(NM_FOCUS_ON_SEARCH, 0, 0);
 		}
+		if (CGetSetOptions::m_Theme.IsModernStyle())
+		{
+			pWnd->Invalidate(FALSE);
+		}
 	}
 
 	CEdit::OnSetFocus(pOldWnd);
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		Invalidate(FALSE);
+	}
 }
 
 void CSymbolEdit::OnKillFocus(CWnd* pNewWnd)
@@ -657,6 +813,14 @@ void CSymbolEdit::OnKillFocus(CWnd* pNewWnd)
 	SetTimer(1, 500, NULL);
 	
 	CEdit::OnKillFocus(pNewWnd);
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		if (CWnd *pWnd = GetParent())
+		{
+			pWnd->Invalidate(FALSE);
+		}
+		Invalidate(FALSE);
+	}
 }
 
 BOOL CSymbolEdit::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
@@ -861,11 +1025,14 @@ void CSymbolEdit::OnNcCalcSize(BOOL bCalcValidRects, NCCALCSIZE_PARAMS* lpncsp)
 	//if (text.GetLength() > 0 || this == GetFocus())
 	if (m_windowDpi != NULL)
 	{
-		lpncsp->rgrc[0].left += m_windowDpi->Scale(1);
-		lpncsp->rgrc[0].top += m_windowDpi->Scale(1);
-		lpncsp->rgrc[0].right -= m_windowDpi->Scale(1);
-		lpncsp->rgrc[0].bottom -= m_windowDpi->Scale(1);
-
+		const bool isModern = CGetSetOptions::m_Theme.IsModernStyle();
+		if (!isModern)
+		{
+			lpncsp->rgrc[0].left += m_windowDpi->Scale(1);
+			lpncsp->rgrc[0].top += m_windowDpi->Scale(1);
+			lpncsp->rgrc[0].right -= m_windowDpi->Scale(1);
+			lpncsp->rgrc[0].bottom -= m_windowDpi->Scale(1);
+		}
 
 		CRect rectWnd, rectClient;
 
@@ -890,7 +1057,10 @@ void CSymbolEdit::OnNcCalcSize(BOOL bCalcValidRects, NCCALCSIZE_PARAMS* lpncsp)
 		//GetClientRect(rectClient);
 		GetWindowRect(rectWnd);
 
-		rectWnd.DeflateRect(m_windowDpi->Scale(1), m_windowDpi->Scale(1));
+		if (!isModern)
+		{
+			rectWnd.DeflateRect(m_windowDpi->Scale(1), m_windowDpi->Scale(1));
+		}
 
 		m_centerTextDiff = (rectWnd.Height() - uiVClientHeight) / 2;
 
@@ -930,6 +1100,39 @@ void CSymbolEdit::OnNcCalcSize(BOOL bCalcValidRects, NCCALCSIZE_PARAMS* lpncsp)
 
 void CSymbolEdit::OnNcPaint()
 {
+	if (CGetSetOptions::m_Theme.IsModernStyle() && m_windowDpi != NULL)
+	{
+		CWindowDC dc(this);
+		CRect r;
+		this->GetWindowRect(r);
+		const int w = r.Width();
+		const int h = r.Height();
+		if (w <= 0 || h <= 0 || m_centerTextDiff <= 0)
+		{
+			return;
+		}
+
+		const COLORREF bg = (this == GetFocus())
+			? CGetSetOptions::m_Theme.SearchTextBoxFocusBG()
+			: CGetSetOptions::m_Theme.SearchBoxBG();
+		const Gdiplus::Color gdipBg = ModernUI::ToGdipColor(bg, 255);
+
+		ModernDIBBuffer topBuf(dc.m_hDC, w, m_centerTextDiff);
+		if (topBuf.IsValid())
+		{
+			topBuf.ClearPremultiplied(gdipBg);
+			topBuf.BlitTo(dc.m_hDC, 0, 0);
+		}
+
+		const int botH = (std::min)(h, m_centerTextDiff);
+		ModernDIBBuffer botBuf(dc.m_hDC, w, botH);
+		if (botBuf.IsValid())
+		{
+			botBuf.ClearPremultiplied(gdipBg);
+			botBuf.BlitTo(dc.m_hDC, 0, h - botH);
+		}
+		return;
+	}
 
 	CString text;
 	GetWindowText(text);

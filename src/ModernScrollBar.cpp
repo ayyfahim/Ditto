@@ -2,7 +2,9 @@
 #include "ModernScrollBar.h"
 #include "CP_Main.h"
 #include "QListCtrl.h"
+#include "ModernUI.h"
 #include <gdiplus.h>
+#include <algorithm>
 
 #pragma comment(lib, "gdiplus.lib")
 
@@ -109,45 +111,59 @@ void CModernScrollBar::UpdateScrollBar()
 	m_pParentWnd->GetClientRect(&parentClientRect);
 
 	// Calculate scrollbar size based on DPI and hover state
-	int scrollSize = (m_isMouseOver || m_isDragging) ? m_scrollBarHoverWidth : m_scrollBarWidth;
+	const bool isModern = CGetSetOptions::m_Theme.IsModernStyle();
+	int baseWidth = isModern ? 6 : m_scrollBarWidth;
+	int hoverWidth = isModern ? 9 : m_scrollBarHoverWidth;
+	int scrollSize = (m_isMouseOver || m_isDragging) ? hoverWidth : baseWidth;
 	if (m_pDPI)
 	{
 		scrollSize = m_pDPI->Scale(scrollSize);
 	}
 
-	// The list control is clipped by a region to hide the native scrollbar.
-	// searchRowStart is 33 (the height reserved for search bar and options button).
-	int searchRowStart = 33;
-	if (m_pDPI)
-		searchRowStart = m_pDPI->Scale(33);
-	
-	int visibleBottom = parentClientRect.bottom - searchRowStart;
+	int visibleTop = listRectInParent.top;
+	int visibleBottom = parentClientRect.bottom;
+	int visibleRight = parentClientRect.right;
+
+	if (!m_visibleBounds.IsRectEmpty())
+	{
+		int pad = m_pDPI ? m_pDPI->Scale(4) : 4;
+		visibleTop = m_visibleBounds.top + pad;
+		visibleBottom = m_visibleBounds.bottom - pad;
+		visibleRight = m_visibleBounds.right - (m_pDPI ? m_pDPI->Scale(2) : 2);
+	}
+	else
+	{
+		// The list control is clipped by a region to hide the native scrollbar.
+		// searchRowStart is 33 (the height reserved for search bar and options button).
+		int searchRowStart = 33;
+		if (m_pDPI)
+			searchRowStart = m_pDPI->Scale(33);
+
+		visibleBottom = parentClientRect.bottom - searchRowStart;
+		if (listRectInParent.right < visibleRight)
+			visibleRight = listRectInParent.right;
+	}
 
 	CRect scrollRect;
 	
 	if (m_orientation == ScrollBarOrientation::Vertical)
 	{
-		// Position the scrollbar on the right side
-		int rightEdge = parentClientRect.right;
-		if (listRectInParent.right < rightEdge)
-			rightEdge = listRectInParent.right;
-
-		scrollRect.left = rightEdge - scrollSize;
-		scrollRect.top = listRectInParent.top;
-		scrollRect.right = rightEdge;
-		scrollRect.bottom = visibleBottom;
+		scrollRect.left = visibleRight - scrollSize;
+		scrollRect.top = visibleTop;
+		scrollRect.right = visibleRight;
+		scrollRect.bottom = (std::max)(visibleTop + 1, visibleBottom);
 	}
 	else
 	{
 		// Position the scrollbar on the bottom
 		// Leave space for the vertical scrollbar on the right
-		int vertScrollWidth = m_scrollBarHoverWidth;  // Use hover width to ensure no overlap
+		int vertScrollWidth = hoverWidth;  // Use hover width to ensure no overlap
 		if (m_pDPI)
 			vertScrollWidth = m_pDPI->Scale(vertScrollWidth);
 		
-		scrollRect.left = listRectInParent.left;
+		scrollRect.left = m_visibleBounds.IsRectEmpty() ? listRectInParent.left : m_visibleBounds.left;
 		scrollRect.top = visibleBottom - scrollSize;
-		scrollRect.right = parentClientRect.right - vertScrollWidth;  // Stop before vertical scrollbar
+		scrollRect.right = visibleRight - vertScrollWidth;  // Stop before vertical scrollbar
 		scrollRect.bottom = visibleBottom;
 	}
 
@@ -287,6 +303,57 @@ void CModernScrollBar::OnPaint()
 	
 	CRect clientRect;
 	GetClientRect(&clientRect);
+	if (clientRect.Width() <= 0 || clientRect.Height() <= 0)
+	{
+		return;
+	}
+
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		const CTheme& theme = CGetSetOptions::m_Theme;
+		ModernDIBBuffer buf(dc.m_hDC, clientRect.Width(), clientRect.Height());
+		if (buf.IsValid())
+		{
+			if (theme.HasGlassBackdrop())
+			{
+				buf.ClearPremultiplied(ModernUI::ToGdipColor(theme.GlassTintColor(), static_cast<BYTE>(theme.GlassTintAlpha())));
+			}
+			else
+			{
+				buf.ClearPremultiplied(ModernUI::ToGdipColor(m_trackColor, 255));
+			}
+
+			CRect thumbRect = GetThumbRect();
+			if (!thumbRect.IsRectEmpty())
+			{
+				if (m_orientation == ScrollBarOrientation::Vertical)
+				{
+					thumbRect.left = 0;
+				}
+				else
+				{
+					thumbRect.top = 0;
+				}
+
+				const int radius = m_pDPI ? m_pDPI->Scale(3) : 3;
+				const COLORREF thumbColor = (m_isMouseOver || m_isDragging) ? m_thumbHoverColor : m_thumbColor;
+				const BYTE thumbAlpha = (m_isMouseOver || m_isDragging) ? 235 : 185;
+
+				ModernGraphicsScope gs(buf);
+				if (gs.IsValid())
+				{
+					ModernUI::FillRoundedRect(
+						gs.G(),
+						ModernUI::ToRectF(thumbRect),
+						static_cast<float>(radius),
+						ModernUI::ToGdipColor(thumbColor, thumbAlpha));
+				}
+			}
+
+			buf.BlitTo(dc.m_hDC, 0, 0);
+			return;
+		}
+	}
 	
 	// Create memory DC for double buffering
 	CDC memDC;

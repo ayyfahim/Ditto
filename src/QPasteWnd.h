@@ -22,6 +22,11 @@
 #include "CustomFriendsHelper.h"
 #include "ModernScrollBar.h"
 
+#define ID_QUICK_THEME_START    55000
+#define ID_QUICK_THEME_AUTO     55198
+#define ID_QUICK_THEME_CLASSIC  55199
+#define ID_QUICK_THEME_END      55199
+
 class CMainTable
 {
 public:
@@ -178,6 +183,33 @@ public:
 	__int64 m_lastDbWrite;
 	bool m_pendingRefresh;
 	DWORD m_lastNonActiveMouseMove;
+
+	// Modern UI layout rects & interaction state
+	CRect m_rcModernHeader;
+	CRect m_rcTrafficClose;
+	CRect m_rcTrafficMin;
+	CRect m_rcTrafficPin;
+	CRect m_rcHeaderThemeBtn;
+	CRect m_rcHeaderGroupBtn;
+	CRect m_rcHeaderMenuBtn;
+	CRect m_rcHeaderBackBtn;
+	CRect m_rcSearchPill;
+	CRect m_rcModernFooter;
+	CRect m_rcListVisible;
+
+	int m_hoveredHeaderBtn;
+	int m_pressedHeaderBtn;
+	bool m_hoverTrafficGroup;
+	bool m_mouseTracking;
+	bool m_isWindowActive;
+	std::vector<CString> m_quickThemeNames;
+
+	void ComputeModernLayout(int cx, int cy);
+	void PaintModernChrome(CDC* pDC);
+	void ApplyModernWindowTheme();
+	void ShowQuickThemeMenu(CPoint screenPt);
+	void PopulateThemesSubMenu(CMenu& themeMenu);
+	int HitTestHeaderButton(CPoint clientPt) const;
 
     void RefreshNc();
     void UpdateStatus(bool bRepaintImmediately = false); // regenerates the status (caption) text
@@ -627,4 +659,11 @@ public:
 	afx_msg void OnUpdateSpecialpastePastenewguid(CCmdUI* pCmdUI);
 	afx_msg void OnSpecialpastePasteAsImage();
 	afx_msg void OnUpdateSpecialpastePasteAsImage(CCmdUI* pCmdUI);
+	afx_msg void OnPaint();
+	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
+	afx_msg LRESULT OnMouseLeave(WPARAM wParam, LPARAM lParam);
+	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
+	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
+	afx_msg HITTEST_RET OnNcHitTest(CPoint point);
+	afx_msg void OnQuickSelectTheme(UINT nID);
 };

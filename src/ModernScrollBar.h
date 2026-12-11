@@ -44,6 +44,7 @@ public:
 	
 	// DPI awareness
 	void SetDPI(CDPI* pDPI) { m_pDPI = pDPI; }
+	void SetVisibleBounds(const CRect& rc) { m_visibleBounds = rc; }
 	
 	// Get orientation
 	ScrollBarOrientation GetOrientation() const { return m_orientation; }
@@ -93,6 +94,7 @@ private:
 	int m_dragStartScrollPos;
 	bool m_isVisible;
 	bool m_trackingMouse;
+	CRect m_visibleBounds;
 	
 	// Timer
 	enum { TIMER_AUTO_HIDE = 1 };

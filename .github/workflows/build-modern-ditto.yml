@@ -1,0 +1,40 @@
+name: Build Modern Ditto (x64 Portable)
+
+on:
+  push:
+    branches:
+      - modern-ui
+  workflow_dispatch:
+
+env:
+  SOLUTION_FILE_PATH: CP_Main_10.sln
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore NuGet packages
+        working-directory: ${{env.GITHUB_WORKSPACE}}
+        run: nuget restore ${{env.SOLUTION_FILE_PATH}}
+
+      - name: Build Release x64
+        run: msbuild CP_Main_10.sln /p:Configuration=Release /p:Platform=x64 /m
+
+      - name: Build Portable ZIP
+        shell: cmd
+        run: |
+          if not exist DittoSetup\Output mkdir DittoSetup\Output
+          call DittoSetup\BuildPortableZIP.bat DittoModernUI_x64 bit64
+          if not exist DittoSetup\Output\DittoModernUI_x64.zip exit /b 1
+
+      - name: Upload Portable Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DittoModernUI-x64
+          path: DittoSetup/Output/DittoModernUI_x64.zip

@@ -6,6 +6,18 @@
 #include "..\Shared\Tokenizer.h"
 #include "CP_Main.h"
 
+namespace
+{
+	bool ThemeXmlExists(const CString& themeName)
+	{
+		CString path = CGetSetOptions::GetPath(PATH_THEMES);
+		path += themeName;
+		path += _T(".xml");
+		DWORD attrs = ::GetFileAttributes(path);
+		return (attrs != INVALID_FILE_ATTRIBUTES) && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+	}
+}
+
 CTheme::CTheme(void)
 {
 	m_lFileVersion = 0;
@@ -55,17 +67,53 @@ void CTheme::LoadDefaults()
 	m_groupTreeBG = RGB(240, 240, 240);
 	m_groupTreeText = RGB(127, 127, 127);
 
-	m_descriptionWindowBG = RGB(240, 240, 240);// GetSysColor(COLOR_INFOBK);//RGB(240, 240, 240);//
-	/*int r = GetRValue(m_descriptionWindowBG);
-	int g = GetGValue(m_descriptionWindowBG);
-	int b = GetBValue(m_descriptionWindowBG);*/
-
+	m_descriptionWindowBG = RGB(240, 240, 240);
 	m_descriptionWindowText = RGB(0, 0, 0);
 
 	// Modern scrollbar defaults - rounded look
 	m_scrollBarThumb = RGB(180, 180, 180);
 	m_scrollBarThumbHover = RGB(140, 140, 140);
 	m_scrollBarTrack = RGB(240, 240, 240);
+
+	// v4 Modern UI defaults (Classic mode unless opted into via XML)
+	m_windowStyle = ThemeWindowStyle::Classic;
+	m_glassMode = ThemeGlassMode::None;
+	m_glassTintColor = RGB(245, 245, 247);
+	m_glassTintAlpha = 200;
+	m_isDarkTheme = false;
+	m_searchBarPosition = ThemeSearchPosition::Bottom;
+	m_forceCaptionTop = false;
+	m_selectionAccentBar = false;
+	m_fontFamily = _T("Segoe UI Variable Text");
+
+	m_cornerRadius = 0;
+	m_itemCornerRadius = 0;
+	m_searchCornerRadius = 0;
+	m_windowPadding = 10;
+	m_itemPaddingX = 10;
+	m_itemPaddingY = 6;
+	m_itemGap = 4;
+	m_headerHeight = 36;
+	m_footerHeight = 26;
+
+	m_listBoxHoverBG = RGB(232, 232, 237);
+	m_listBoxHoverText = RGB(0, 0, 0);
+	m_itemDividerColor = RGB(229, 229, 234);
+	m_accentColor = RGB(0, 122, 255);
+	m_headerBG = RGB(239, 239, 242);
+	m_headerTextColor = RGB(29, 29, 31);
+	m_headerDividerColor = RGB(218, 218, 224);
+	m_footerBG = RGB(239, 239, 242);
+	m_footerTextColor = RGB(110, 110, 115);
+	m_searchBoxBG = RGB(255, 255, 255);
+	m_searchBoxBorder = RGB(210, 210, 215);
+	m_searchBoxPlaceholder = RGB(142, 142, 147);
+	m_searchBoxIconColor = RGB(142, 142, 147);
+	m_keyBadgeBG = RGB(229, 229, 234);
+	m_keyBadgeText = RGB(110, 110, 115);
+	m_keyBadgeBorder = RGB(210, 210, 215);
+	m_iconColor = RGB(99, 99, 102);
+	m_iconHoverBG = RGB(220, 220, 226);
 
 	m_captionSize = 25;
 	m_captionFontSize = 19;
@@ -80,8 +128,20 @@ bool CTheme::Load(CString csTheme, bool bHeaderOnly, bool bCheckLastWriteTime)
 
 		if (DarkAppWindows10Setting())
 		{
-			csTheme = _T("DarkerDitto");
-			Log(_T("Loading theme based on windows setting of dark mode for apps"));			
+			if (ThemeXmlExists(_T("macOS Dark")))
+			{
+				csTheme = _T("macOS Dark");
+			}
+			else
+			{
+				csTheme = _T("DarkerDitto");
+			}
+			Log(_T("Loading theme based on windows setting of dark mode for apps"));
+		}
+		else if (ThemeXmlExists(_T("macOS Light")))
+		{
+			csTheme = _T("macOS Light");
+			Log(_T("Loading modern light theme based on windows light mode"));
 		}
 	}
 
@@ -187,11 +247,127 @@ bool CTheme::Load(CString csTheme, bool bHeaderOnly, bool bCheckLastWriteTime)
 	LoadColor(ItemHeader, "DescriptionWindowText", m_descriptionWindowText);
 
 	// Modern scrollbar colors
-	LoadColor(ItemHeader, "ScrollBarThumb", m_scrollBarThumb);
-	LoadColor(ItemHeader, "ScrollBarThumbHover", m_scrollBarThumbHover);
-	LoadColor(ItemHeader, "ScrollBarTrack", m_scrollBarTrack);
+	LoadColor(ItemHeader, "ScrollBarThumb", m_scrollBarThumb, true);
+	LoadColor(ItemHeader, "ScrollBarThumbHover", m_scrollBarThumbHover, true);
+	LoadColor(ItemHeader, "ScrollBarTrack", m_scrollBarTrack, true);
 
-	if (followWindows10Theme)
+	// Derive sensible v4 fallbacks from loaded base colors before reading explicit v4 overrides
+	m_listBoxHoverText = m_ListBoxOddRowsText;
+	m_searchBoxBG = m_mainWindowBG;
+	m_headerBG = m_mainWindowBG;
+	m_footerBG = m_mainWindowBG;
+	m_headerTextColor = m_CaptionTextColor;
+	m_glassTintColor = m_mainWindowBG;
+
+	// v4 Modern UI fields (all optional so v2/v3 XML themes remain 100% compatible)
+	CString csWindowStyle;
+	if (LoadString(ItemHeader, "WindowStyle", csWindowStyle))
+	{
+		if (csWindowStyle.CompareNoCase(_T("MacOS")) == 0 || csWindowStyle.CompareNoCase(_T("Mac")) == 0)
+		{
+			m_windowStyle = ThemeWindowStyle::MacOS;
+		}
+		else if (csWindowStyle.CompareNoCase(_T("Win11")) == 0 || csWindowStyle.CompareNoCase(_T("Fluent")) == 0)
+		{
+			m_windowStyle = ThemeWindowStyle::Win11;
+		}
+		else
+		{
+			m_windowStyle = ThemeWindowStyle::Classic;
+		}
+	}
+
+	CString csGlassMode;
+	if (LoadString(ItemHeader, "GlassMode", csGlassMode))
+	{
+		if (csGlassMode.CompareNoCase(_T("Acrylic")) == 0)
+		{
+			m_glassMode = ThemeGlassMode::Acrylic;
+		}
+		else if (csGlassMode.CompareNoCase(_T("Mica")) == 0)
+		{
+			m_glassMode = ThemeGlassMode::Mica;
+		}
+		else if (csGlassMode.CompareNoCase(_T("MicaAlt")) == 0)
+		{
+			m_glassMode = ThemeGlassMode::MicaAlt;
+		}
+		else
+		{
+			m_glassMode = ThemeGlassMode::None;
+		}
+	}
+
+	LoadColor(ItemHeader, "GlassTintColor", m_glassTintColor, true);
+	LoadInt(ItemHeader, "GlassTintAlpha", m_glassTintAlpha, true);
+	if (m_glassTintAlpha < 0) m_glassTintAlpha = 0;
+	if (m_glassTintAlpha > 255) m_glassTintAlpha = 255;
+
+	int intFlag = 0;
+	if (LoadInt(ItemHeader, "IsDarkTheme", intFlag, true))
+	{
+		m_isDarkTheme = (intFlag != 0);
+	}
+
+	CString csSearchPos;
+	if (LoadString(ItemHeader, "SearchBarPosition", csSearchPos))
+	{
+		if (csSearchPos.CompareNoCase(_T("Top")) == 0)
+		{
+			m_searchBarPosition = ThemeSearchPosition::Top;
+		}
+		else
+		{
+			m_searchBarPosition = ThemeSearchPosition::Bottom;
+		}
+	}
+
+	if (LoadInt(ItemHeader, "ForceCaptionTop", intFlag, true))
+	{
+		m_forceCaptionTop = (intFlag != 0);
+	}
+	if (LoadInt(ItemHeader, "SelectionAccentBar", intFlag, true))
+	{
+		m_selectionAccentBar = (intFlag != 0);
+	}
+
+	CString csFontFamily;
+	if (LoadString(ItemHeader, "FontFamily", csFontFamily) && !csFontFamily.IsEmpty())
+	{
+		m_fontFamily = csFontFamily;
+	}
+
+	LoadInt(ItemHeader, "CornerRadius", m_cornerRadius, true);
+	LoadInt(ItemHeader, "ItemCornerRadius", m_itemCornerRadius, true);
+	LoadInt(ItemHeader, "SearchCornerRadius", m_searchCornerRadius, true);
+	LoadInt(ItemHeader, "WindowPadding", m_windowPadding, true);
+	LoadInt(ItemHeader, "ItemPaddingX", m_itemPaddingX, true);
+	LoadInt(ItemHeader, "ItemPaddingY", m_itemPaddingY, true);
+	LoadInt(ItemHeader, "ItemGap", m_itemGap, true);
+	LoadInt(ItemHeader, "HeaderHeight", m_headerHeight, true);
+	LoadInt(ItemHeader, "FooterHeight", m_footerHeight, true);
+
+	LoadColor(ItemHeader, "ListBoxHoverBG", m_listBoxHoverBG, true);
+	LoadColor(ItemHeader, "ListBoxHoverText", m_listBoxHoverText, true);
+	LoadColor(ItemHeader, "ItemDividerColor", m_itemDividerColor, true);
+	LoadColor(ItemHeader, "AccentColor", m_accentColor, true);
+	LoadColor(ItemHeader, "HeaderBG", m_headerBG, true);
+	LoadColor(ItemHeader, "HeaderTextColor", m_headerTextColor, true);
+	LoadColor(ItemHeader, "HeaderDividerColor", m_headerDividerColor, true);
+	LoadColor(ItemHeader, "FooterBG", m_footerBG, true);
+	LoadColor(ItemHeader, "FooterTextColor", m_footerTextColor, true);
+	LoadColor(ItemHeader, "SearchBoxBG", m_searchBoxBG, true);
+	LoadColor(ItemHeader, "SearchBoxBorder", m_searchBoxBorder, true);
+	LoadColor(ItemHeader, "SearchBoxPlaceholder", m_searchBoxPlaceholder, true);
+	LoadColor(ItemHeader, "SearchBoxIconColor", m_searchBoxIconColor, true);
+	LoadColor(ItemHeader, "KeyBadgeBG", m_keyBadgeBG, true);
+	LoadColor(ItemHeader, "KeyBadgeText", m_keyBadgeText, true);
+	LoadColor(ItemHeader, "KeyBadgeBorder", m_keyBadgeBorder, true);
+	LoadColor(ItemHeader, "IconColor", m_iconColor, true);
+	LoadColor(ItemHeader, "IconHoverBG", m_iconHoverBG, true);
+	LoadColor(ItemHeader, "ListSmallQuickPasteIndexColor", m_listSmallQuickPasteIndexColor, true);
+
+	if (followWindows10Theme && !IsModernStyle())
 	{
 		LoadWindowsAccentColor();
 	}
@@ -256,33 +432,58 @@ COLORREF HslToRgb(float h, float s, float l)
 	return RGB(r, g, b);
 }
 
-bool CTheme::LoadColor(TiXmlElement *pParent, CStringA csNode, COLORREF &Color)
+bool CTheme::LoadColor(TiXmlElement *pParent, CStringA csNode, COLORREF &Color, bool bOptional)
 {
 	int intValue = 0;
-	return LoadElement(pParent, csNode, Color, intValue);
+	return LoadElement(pParent, csNode, Color, intValue, bOptional);
 }
 
-bool CTheme::LoadInt(TiXmlElement *pParent, CStringA csNode, int &intValue)
+bool CTheme::LoadInt(TiXmlElement *pParent, CStringA csNode, int &intValue, bool bOptional)
 {
 	COLORREF colorValue = 0;
-	return LoadElement(pParent, csNode, colorValue, intValue);
+	return LoadElement(pParent, csNode, colorValue, intValue, bOptional);
 }
 
-bool CTheme::LoadElement(TiXmlElement *pParent, CStringA csNode, COLORREF &Color, int &intValue)
+bool CTheme::LoadString(TiXmlElement *pParent, CStringA csNode, CString &strValue)
+{
+	TiXmlElement *pNode = pParent->FirstChildElement(csNode);
+	if (pNode == NULL)
+	{
+		return false;
+	}
+
+	TiXmlNode *pText = pNode->FirstChild();
+	if (pText == NULL)
+	{
+		return false;
+	}
+
+	strValue = pText->Value();
+	strValue.Trim();
+	return !strValue.IsEmpty();
+}
+
+bool CTheme::LoadElement(TiXmlElement *pParent, CStringA csNode, COLORREF &Color, int &intValue, bool bOptional)
 {
 	TiXmlElement *pColorNode = pParent->FirstChildElement(csNode);
 	if(pColorNode == NULL)
 	{
-		m_csLastError.Format(_T("Theme Load, error loading Node = %s"), csNode);
-		Log(m_csLastError);
+		if (!bOptional)
+		{
+			m_csLastError.Format(_T("Theme Load, error loading Node = %s"), csNode);
+			Log(m_csLastError);
+		}
 		return false;
 	}
 
 	TiXmlNode *pColor = pColorNode->FirstChild();
 	if(pColor == NULL)
 	{
-		m_csLastError.Format(_T("Theme Load, error getting node text for = %s"), csNode);
-		Log(m_csLastError);
+		if (!bOptional)
+		{
+			m_csLastError.Format(_T("Theme Load, error getting node text for = %s"), csNode);
+			Log(m_csLastError);
+		}
 		return false;
 	}
 	
