@@ -770,15 +770,13 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 				const int iconsTotalW = (iconCount > 0) ? (iconCount * iconStep + m_windowDpi->Scale(2)) : 0;
 
 				const bool tryRtf = (!onGlass && CGetSetOptions::m_bDrawRTF && GetItem_CF_RTF_ClipFormat(nItem) != NULL);
-				const bool useClearType = (!tryRtf && isOpaqueCard);
+				const bool textOnGlass = !isOpaqueCard;
 
 				const float cardCenterY = rcCard.top + rcCard.Height() * 0.5f;
 				float indicatorCenterY = cardCenterY;
-				bool isSingleLineVisual = (m_linesPerRow <= 1);
-				int searchMatchIdx = -1;
 				std::vector<ModernUI::ClearTypeLineLayout> clearTypeLines;
 
-				if (useClearType)
+				if (!tryRtf)
 				{
 					CRect rcTextBounds(
 						rcMedia.left + iconsTotalW,
@@ -796,117 +794,9 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 						m_linesPerRow,
 						m_searchText,
 						clearTypeLines,
-						indicatorCenterY);
-					isSingleLineVisual = (clearTypeLines.size() <= 1);
+						indicatorCenterY,
+						textOnGlass);
 				}
-				else
-				{
-					if (!isSingleLineVisual && !tryRtf)
-					{
-						if (display.Find(_T('\n')) < 0 && display.Find(_T('\r')) < 0)
-						{
-							ModernGraphicsScope gsMeasure(buf);
-							if (gsMeasure.IsValid())
-							{
-								const float availW = static_cast<float>((std::max)(8, static_cast<int>(rcMedia.Width()) - iconsTotalW));
-								const float textW = ModernUI::MeasureGdipTextWidth(gsMeasure.G(), display, rowFontName, fontSizePx, rowBold);
-								if (textW <= availW)
-								{
-									isSingleLineVisual = true;
-								}
-							}
-						}
-					}
-
-					const float firstLineCenterY = (std::min)(
-						cardCenterY,
-						static_cast<float>(rcMedia.top) + fontSizePx * 0.65f);
-					indicatorCenterY = isSingleLineVisual ? cardCenterY : firstLineCenterY;
-
-					if (isSingleLineVisual && !m_searchText.IsEmpty() && !display.IsEmpty())
-					{
-						CString lowerDisp = display;
-						lowerDisp.MakeLower();
-						CString lowerQuery = m_searchText;
-						lowerQuery.MakeLower();
-						searchMatchIdx = lowerDisp.Find(lowerQuery);
-					}
-				}
-
-				auto DrawModernRowText = [&](Gdiplus::Graphics& g, const CRect& rcTextRect)
-				{
-					const Gdiplus::Color baseTextCol = ModernUI::ToGdipColor(textColorRef, 255);
-					const Gdiplus::RectF textF = ModernUI::ToRectF(rcTextRect);
-					const Gdiplus::StringAlignment vAlign = isSingleLineVisual
-						? Gdiplus::StringAlignmentCenter
-						: Gdiplus::StringAlignmentNear;
-
-					bool drewHighlighted = false;
-					if (isSingleLineVisual && searchMatchIdx >= 0)
-					{
-						const CString pre = display.Left(searchMatchIdx);
-						const CString hit = display.Mid(searchMatchIdx, m_searchText.GetLength());
-						const CString post = display.Mid(searchMatchIdx + m_searchText.GetLength());
-
-						const float preW = ModernUI::MeasureGdipTextWidth(g, pre, rowFontName, fontSizePx, rowBold);
-						const float hitW = ModernUI::MeasureGdipTextWidth(g, hit, rowFontName, fontSizePx, true);
-
-						if (preW < textF.Width - 10.0f * scale)
-						{
-							const Gdiplus::Color hlTextColor = activeMacSelection
-								? Gdiplus::Color(255, 255, 255, 255)
-								: ModernUI::ToGdipColor(theme.SearchTextHighlight(), 255);
-							const Gdiplus::Color hlPillColor = activeMacSelection
-								? Gdiplus::Color(70, 255, 255, 255)
-								: Gdiplus::Color(36, GetRValue(theme.SearchTextHighlight()), GetGValue(theme.SearchTextHighlight()), GetBValue(theme.SearchTextHighlight()));
-
-							float curX = textF.X;
-							if (!pre.IsEmpty())
-							{
-								Gdiplus::RectF rPre(curX, textF.Y, (std::min)(preW + 1.0f, textF.Width), textF.Height);
-								ModernUI::DrawGdipText(g, pre, rPre, rowFontName, fontSizePx, rowBold, baseTextCol, Gdiplus::StringAlignmentNear, vAlign, true, false, onGlass);
-								curX += preW;
-							}
-
-							if (curX < textF.GetRight())
-							{
-								const float remW = textF.GetRight() - curX;
-								const float drawnHitW = (std::min)(hitW, remW);
-								const float pillH = (std::min)(textF.Height, fontSizePx + 4.0f * scale);
-								Gdiplus::RectF rPill(curX - 1.5f * scale, textF.Y + (textF.Height - pillH) * 0.5f, drawnHitW + 3.0f * scale, pillH);
-								ModernUI::FillRoundedRect(g, rPill, 3.0f * scale, hlPillColor);
-
-								Gdiplus::RectF rHit(curX, textF.Y, (std::min)(hitW + 2.0f, remW), textF.Height);
-								ModernUI::DrawGdipText(g, hit, rHit, rowFontName, fontSizePx, true, hlTextColor, Gdiplus::StringAlignmentNear, vAlign, true, true, onGlass);
-								curX += hitW;
-							}
-
-							if (!post.IsEmpty() && curX < textF.GetRight())
-							{
-								Gdiplus::RectF rPost(curX, textF.Y, textF.GetRight() - curX, textF.Height);
-								ModernUI::DrawGdipText(g, post, rPost, rowFontName, fontSizePx, rowBold, baseTextCol, Gdiplus::StringAlignmentNear, vAlign, true, true, onGlass);
-							}
-							drewHighlighted = true;
-						}
-					}
-
-					if (!drewHighlighted)
-					{
-						ModernUI::DrawGdipText(
-							g,
-							display,
-							textF,
-							rowFontName,
-							fontSizePx,
-							rowBold,
-							baseTextCol,
-							Gdiplus::StringAlignmentNear,
-							vAlign,
-							isSingleLineVisual,
-							true,
-							onGlass);
-					}
-				};
 
 				CRect rcTextArea = rcMedia;
 
@@ -992,9 +882,9 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 							rcTextArea.left += m_windowDpi->Scale(2);
 						}
 
-						if (useClearType)
+						if (!tryRtf)
 						{
-							// Draw rounded highlight pills behind matched search terms prior to ClearType text pass
+							// Draw rounded highlight pills behind matched search terms prior to hinted text pass
 							const Gdiplus::Color hlPillColor = activeMacSelection
 								? Gdiplus::Color(72, 255, 255, 255)
 								: Gdiplus::Color(40, GetRValue(theme.SearchTextHighlight()), GetGValue(theme.SearchTextHighlight()), GetBValue(theme.SearchTextHighlight()));
@@ -1011,22 +901,10 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 								}
 							}
 						}
-						else if (!tryRtf)
-						{
-							const float clipLeft = static_cast<float>(rcTextArea.left);
-							const float clipRight = static_cast<float>(contentRight);
-							if (clipRight > clipLeft)
-							{
-								CRect rcDrawText(rcTextArea.left, isSingleLineVisual ? rcCard.top : rcMedia.top, contentRight, isSingleLineVisual ? rcCard.bottom : rcMedia.bottom);
-								g.SetClip(Gdiplus::RectF(clipLeft, static_cast<float>(rcCard.top), clipRight - clipLeft, static_cast<float>(rcCard.Height())));
-								DrawModernRowText(g, rcDrawText);
-								g.ResetClip();
-							}
-						}
 					}
 				}
 
-				if (useClearType && !clearTypeLines.empty() && contentRight > rcTextArea.left)
+				if (!tryRtf && !clearTypeLines.empty() && contentRight > rcTextArea.left)
 				{
 					const COLORREF hlTextCol = activeMacSelection ? RGB(255, 255, 255) : theme.SearchTextHighlight();
 					CRect rcClearType(rcTextArea.left, rcCard.top, contentRight, rcCard.bottom);
@@ -1038,7 +916,8 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 						fontSizeInt,
 						rowBold,
 						textColorRef,
-						hlTextCol);
+						hlTextCol,
+						textOnGlass);
 				}
 
 				if (tryRtf)
@@ -1054,12 +933,36 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 							buf.FixZeroAlphaPixels(rcTextArea);
 						}
 					}
-					if (!rtfDrawn)
+					if (!rtfDrawn && contentRight > rcTextArea.left)
 					{
-						ModernGraphicsScope gs(buf);
-						if (gs.IsValid())
+						CRect rcFallback(rcTextArea.left, rcMedia.top, contentRight, rcMedia.bottom);
+						ModernUI::LayoutClearTypeLines(
+							buf.DC(),
+							display,
+							rcCard,
+							rcFallback,
+							rowFontName,
+							fontSizeInt,
+							rowBold,
+							m_linesPerRow,
+							m_searchText,
+							clearTypeLines,
+							indicatorCenterY,
+							textOnGlass);
+						if (!clearTypeLines.empty())
 						{
-							DrawModernRowText(gs.G(), rcTextArea);
+							const COLORREF hlTextCol = activeMacSelection ? RGB(255, 255, 255) : theme.SearchTextHighlight();
+							CRect rcClearType(rcTextArea.left, rcCard.top, contentRight, rcCard.bottom);
+							ModernUI::DrawClearTypeLines(
+								buf,
+								clearTypeLines,
+								rcClearType,
+								rowFontName,
+								fontSizeInt,
+								rowBold,
+								textColorRef,
+								hlTextCol,
+								textOnGlass);
 						}
 					}
 				}

@@ -9632,30 +9632,11 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 			const float clusterStart = (std::max)(leftBound, (std::min)(rightBound - totalClusterW, (static_cast<float>(cx) - totalClusterW) * 0.5f));
 
 			Gdiplus::RectF rcTitle(clusterStart, 0.0f, actualTitleW, static_cast<float>(m_rcModernHeader.Height()));
-			if (onGlass)
-			{
-				ModernUI::DrawGdipText(
-					g,
-					headerTitle,
-					rcTitle,
-					fontName,
-					titlePx,
-					true,
-					ModernUI::ToGdipColor(theme.HeaderTextColor(), 255),
-					Gdiplus::StringAlignmentNear,
-					Gdiplus::StringAlignmentCenter,
-					true,
-					true,
-					true);
-			}
-			else
-			{
-				rcTitleClearType = CRect(
-					static_cast<int>(rcTitle.X),
-					0,
-					static_cast<int>(rcTitle.GetRight() + 1.0f),
-					m_rcModernHeader.Height());
-			}
+			rcTitleClearType = CRect(
+				static_cast<int>(rcTitle.X),
+				0,
+				static_cast<int>(rcTitle.GetRight() + 1.0f),
+				m_rcModernHeader.Height());
 
 			if (fitBadge)
 			{
@@ -9694,30 +9675,11 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 			const float actualTitleW = fitBadge ? (std::min)(titleW, maxTitleW) : maxTitleW;
 
 			Gdiplus::RectF rcTitle(leftX, 0.0f, actualTitleW, static_cast<float>(m_rcModernHeader.Height()));
-			if (onGlass)
-			{
-				ModernUI::DrawGdipText(
-					g,
-					headerTitle,
-					rcTitle,
-					fontName,
-					titlePx,
-					true,
-					ModernUI::ToGdipColor(theme.HeaderTextColor(), 255),
-					Gdiplus::StringAlignmentNear,
-					Gdiplus::StringAlignmentCenter,
-					true,
-					true,
-					true);
-			}
-			else
-			{
-				rcTitleClearType = CRect(
-					static_cast<int>(rcTitle.X),
-					0,
-					static_cast<int>(rcTitle.GetRight() + 1.0f),
-					m_rcModernHeader.Height());
-			}
+			rcTitleClearType = CRect(
+				static_cast<int>(rcTitle.X),
+				0,
+				static_cast<int>(rcTitle.GetRight() + 1.0f),
+				m_rcModernHeader.Height());
 
 			if (fitBadge)
 			{
@@ -9781,16 +9743,8 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 				Gdiplus::RectF rcEmptyTitle(16.0f * scale, centerY, static_cast<float>(cx) - 32.0f * scale, 22.0f * scale);
 				Gdiplus::RectF rcEmptySub(16.0f * scale, centerY + 24.0f * scale, static_cast<float>(cx) - 32.0f * scale, 20.0f * scale);
 
-				if (onGlass)
-				{
-					ModernUI::DrawGdipText(g, emptyTitle, rcEmptyTitle, fontName, 13.5f * scale, true, ModernUI::ToGdipColor(theme.HeaderTextColor(), 235), Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true, true, true);
-					ModernUI::DrawGdipText(g, emptySub, rcEmptySub, fontName, 11.5f * scale, false, ModernUI::ToGdipColor(theme.FooterTextColor(), 220), Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true, true, true);
-				}
-				else
-				{
-					rcEmptyTitleClearType = CRect(static_cast<int>(rcEmptyTitle.X), static_cast<int>(rcEmptyTitle.Y), static_cast<int>(rcEmptyTitle.GetRight()), static_cast<int>(rcEmptyTitle.GetBottom()));
-					rcEmptySubClearType = CRect(static_cast<int>(rcEmptySub.X), static_cast<int>(rcEmptySub.Y), static_cast<int>(rcEmptySub.GetRight()), static_cast<int>(rcEmptySub.GetBottom()));
-				}
+				rcEmptyTitleClearType = CRect(static_cast<int>(rcEmptyTitle.X), static_cast<int>(rcEmptyTitle.Y), static_cast<int>(rcEmptyTitle.GetRight()), static_cast<int>(rcEmptyTitle.GetBottom()));
+				rcEmptySubClearType = CRect(static_cast<int>(rcEmptySub.X), static_cast<int>(rcEmptySub.Y), static_cast<int>(rcEmptySub.GetRight()), static_cast<int>(rcEmptySub.GetBottom()));
 			}
 
 			// 5. Modern Footer Bar
@@ -9820,68 +9774,49 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 				}
 
 				const int padI = m_DittoWindow.m_dpi.Scale(theme.WindowPadding());
-				const float padF = static_cast<float>(padI);
-				const Gdiplus::Color ftrTextColor = ModernUI::ToGdipColor(theme.FooterTextColor(), 245);
-
-				if (onGlass)
+				rcFooterLeftClearType = CRect(padI, m_rcModernFooter.top, static_cast<int>(cx * 0.52f), m_rcModernFooter.bottom);
+				if (cx >= m_DittoWindow.m_dpi.Scale(280))
 				{
-					Gdiplus::RectF rcFtrLeft(padF, static_cast<float>(m_rcModernFooter.top), static_cast<float>(cx) * 0.52f, static_cast<float>(m_rcModernFooter.Height()));
-					ModernUI::DrawGdipText(g, leftFooter, rcFtrLeft, fontName, ftrPx, false, ftrTextColor, Gdiplus::StringAlignmentNear, Gdiplus::StringAlignmentCenter, true, true, true);
-
-					if (cx >= m_DittoWindow.m_dpi.Scale(280))
-					{
-						Gdiplus::RectF rcFtrRight(static_cast<float>(cx) * 0.45f, static_cast<float>(m_rcModernFooter.top), static_cast<float>(cx) * 0.55f - padF, static_cast<float>(m_rcModernFooter.Height()));
-						ModernUI::DrawGdipText(g, rightHint, rcFtrRight, fontName, ftrPx, false, ftrTextColor, Gdiplus::StringAlignmentFar, Gdiplus::StringAlignmentCenter, true, true, true);
-					}
-				}
-				else
-				{
-					rcFooterLeftClearType = CRect(padI, m_rcModernFooter.top, static_cast<int>(cx * 0.52f), m_rcModernFooter.bottom);
-					if (cx >= m_DittoWindow.m_dpi.Scale(280))
-					{
-						rcFooterRightClearType = CRect(static_cast<int>(cx * 0.45f), m_rcModernFooter.top, cx - padI, m_rcModernFooter.bottom);
-					}
+					rcFooterRightClearType = CRect(static_cast<int>(cx * 0.45f), m_rcModernFooter.top, cx - padI, m_rcModernFooter.bottom);
 				}
 			}
 		}
 	}
 
-	// ClearType pass on solid themes for razor-sharp native typography
-	if (!onGlass)
+	// Native hinted text pass (ClearType on solid themes, alpha-preserving hinted mask on glass themes)
+	if (!rcTitleClearType.IsRectEmpty())
 	{
-		if (!rcTitleClearType.IsRectEmpty())
-		{
-			ModernUI::DrawClearTypeText(
-				buf,
-				headerTitle,
-				rcTitleClearType,
-				fontName,
-				titlePxInt,
-				true,
-				theme.HeaderTextColor(),
-				DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-		}
+		ModernUI::DrawClearTypeText(
+			buf,
+			headerTitle,
+			rcTitleClearType,
+			fontName,
+			titlePxInt,
+			true,
+			theme.HeaderTextColor(),
+			DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+			onGlass);
+	}
 
-		if (showEmptyState)
+	if (showEmptyState)
+	{
+		if (!rcEmptyTitleClearType.IsRectEmpty())
 		{
-			if (!rcEmptyTitleClearType.IsRectEmpty())
-			{
-				ModernUI::DrawClearTypeText(buf, emptyTitle, rcEmptyTitleClearType, fontName, (std::max)(11, static_cast<int>(13.5f * scale + 0.5f)), true, theme.HeaderTextColor(), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-			}
-			if (!rcEmptySubClearType.IsRectEmpty())
-			{
-				ModernUI::DrawClearTypeText(buf, emptySub, rcEmptySubClearType, fontName, ftrPxInt, false, theme.FooterTextColor(), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-			}
+			ModernUI::DrawClearTypeText(buf, emptyTitle, rcEmptyTitleClearType, fontName, (std::max)(11, static_cast<int>(13.5f * scale + 0.5f)), true, theme.HeaderTextColor(), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, onGlass);
 		}
+		if (!rcEmptySubClearType.IsRectEmpty())
+		{
+			ModernUI::DrawClearTypeText(buf, emptySub, rcEmptySubClearType, fontName, ftrPxInt, false, theme.FooterTextColor(), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, onGlass);
+		}
+	}
 
-		if (!rcFooterLeftClearType.IsRectEmpty() && !leftFooter.IsEmpty())
-		{
-			ModernUI::DrawClearTypeText(buf, leftFooter, rcFooterLeftClearType, fontName, ftrPxInt, false, theme.FooterTextColor(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-		}
-		if (!rcFooterRightClearType.IsRectEmpty())
-		{
-			ModernUI::DrawClearTypeText(buf, rightHint, rcFooterRightClearType, fontName, ftrPxInt, false, theme.FooterTextColor(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-		}
+	if (!rcFooterLeftClearType.IsRectEmpty() && !leftFooter.IsEmpty())
+	{
+		ModernUI::DrawClearTypeText(buf, leftFooter, rcFooterLeftClearType, fontName, ftrPxInt, false, theme.FooterTextColor(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, onGlass);
+	}
+	if (!rcFooterRightClearType.IsRectEmpty())
+	{
+		ModernUI::DrawClearTypeText(buf, rightHint, rcFooterRightClearType, fontName, ftrPxInt, false, theme.FooterTextColor(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, onGlass);
 	}
 
 	buf.BlitTo(pDC->m_hDC, 0, 0);

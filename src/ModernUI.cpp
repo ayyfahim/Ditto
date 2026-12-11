@@ -104,7 +104,7 @@ namespace
 		return std::make_unique<Gdiplus::Font>(Gdiplus::FontFamily::GenericSansSerif(), clampedPx, style, Gdiplus::UnitPixel);
 	}
 
-	HFONT CreateResolvedGdiFont(const CString& fontName, int fontSizePx, bool bold)
+	HFONT CreateResolvedGdiFont(const CString& fontName, int fontSizePx, bool bold, bool onGlass = false)
 	{
 		const int clampedPx = (std::max)(8, fontSizePx);
 		CString face = fontName;
@@ -120,7 +120,7 @@ namespace
 		lf.lfCharSet = DEFAULT_CHARSET;
 		lf.lfOutPrecision = OUT_DEFAULT_PRECIS;
 		lf.lfClipPrecision = CLIP_DEFAULT_PRECIS;
-		lf.lfQuality = CLEARTYPE_QUALITY;
+		lf.lfQuality = onGlass ? ANTIALIASED_QUALITY : CLEARTYPE_QUALITY;
 		lf.lfPitchAndFamily = DEFAULT_PITCH | FF_SWISS;
 		lstrcpyn(lf.lfFaceName, face, LF_FACESIZE);
 
@@ -219,6 +219,7 @@ void ModernDIBBuffer::ForceOpaqueAlpha(const CRect* pRect)
 		return;
 	}
 
+	::GdiFlush();
 	DWORD* pixels = static_cast<DWORD*>(m_pBits);
 	for (int y = rc.top; y < rc.bottom; ++y)
 	{
@@ -244,6 +245,7 @@ void ModernDIBBuffer::FixZeroAlphaPixels(const CRect& rcIn, BYTE alpha)
 		return;
 	}
 
+	::GdiFlush();
 	const DWORD alphaMask = static_cast<DWORD>(alpha) << 24;
 	DWORD* pixels = static_cast<DWORD*>(m_pBits);
 	for (int y = rc.top; y < rc.bottom; ++y)
@@ -573,6 +575,99 @@ namespace ModernUI
 		g.SetPixelOffsetMode(prevPixelOffset);
 	}
 
+	static void CompositeHintedMaskText(
+		ModernDIBBuffer& dstBuf,
+		const CRect& dstRect,
+		const CString& text,
+		HFONT hFont,
+		COLORREF textColor,
+		UINT dtFlags)
+	{
+		if (!dstBuf.IsValid() || text.IsEmpty() || hFont == NULL || dstRect.Width() <= 1 || dstRect.Height() <= 1)
+		{
+			return;
+		}
+
+		CRect rcClip(0, 0, dstBuf.Width(), dstBuf.Height());
+		rcClip.IntersectRect(rcClip, dstRect);
+		if (rcClip.IsRectEmpty())
+		{
+			return;
+		}
+
+		const int w = rcClip.Width();
+		const int h = rcClip.Height();
+		ModernDIBBuffer maskBuf(dstBuf.DC(), w, h);
+		if (!maskBuf.IsValid())
+		{
+			return;
+		}
+
+		ZeroMemory(maskBuf.Bits(), static_cast<size_t>(w) * static_cast<size_t>(h) * sizeof(DWORD));
+
+		HDC maskDC = maskBuf.DC();
+		HFONT hOldFont = static_cast<HFONT>(::SelectObject(maskDC, hFont));
+		const int oldBk = ::SetBkMode(maskDC, TRANSPARENT);
+		const COLORREF oldCol = ::SetTextColor(maskDC, RGB(255, 255, 255));
+
+		CRect rcLocal(
+			dstRect.left - rcClip.left,
+			dstRect.top - rcClip.top,
+			dstRect.right - rcClip.left,
+			dstRect.bottom - rcClip.top);
+		::DrawTextW(maskDC, text, text.GetLength(), &rcLocal, dtFlags | DT_NOPREFIX);
+
+		::SetTextColor(maskDC, oldCol);
+		::SetBkMode(maskDC, oldBk);
+		::SelectObject(maskDC, hOldFont);
+		::GdiFlush();
+
+		const DWORD tr = GetRValue(textColor);
+		const DWORD tg = GetGValue(textColor);
+		const DWORD tb = GetBValue(textColor);
+		const DWORD* srcPixels = static_cast<const DWORD*>(maskBuf.Bits());
+		DWORD* dstPixels = static_cast<DWORD*>(dstBuf.Bits());
+		const int dstStride = dstBuf.Width();
+
+		for (int y = 0; y < h; ++y)
+		{
+			const DWORD* srcRow = srcPixels + static_cast<size_t>(y) * static_cast<size_t>(w);
+			DWORD* dstRow = dstPixels + static_cast<size_t>(rcClip.top + y) * static_cast<size_t>(dstStride) + static_cast<size_t>(rcClip.left);
+			for (int x = 0; x < w; ++x)
+			{
+				const DWORD p = srcRow[x];
+				const DWORD cov = (((p >> 16) & 0xFFu) + (((p >> 8) & 0xFFu) * 2u) + (p & 0xFFu) + 2u) >> 2;
+				if (cov == 0)
+				{
+					continue;
+				}
+				if (cov >= 255)
+				{
+					dstRow[x] = (0xFFu << 24) | (tr << 16) | (tg << 8) | tb;
+					continue;
+				}
+
+				const DWORD dst = dstRow[x];
+				const DWORD dstA = (dst >> 24) & 0xFFu;
+				const DWORD dstR = (dst >> 16) & 0xFFu;
+				const DWORD dstG = (dst >> 8) & 0xFFu;
+				const DWORD dstB = dst & 0xFFu;
+
+				const DWORD invA = 255u - cov;
+				const DWORD outA = cov + ((dstA * invA + 127u) / 255u);
+				const DWORD outR = ((tr * cov + 127u) / 255u) + ((dstR * invA + 127u) / 255u);
+				const DWORD outG = ((tg * cov + 127u) / 255u) + ((dstG * invA + 127u) / 255u);
+				const DWORD outB = ((tb * cov + 127u) / 255u) + ((dstB * invA + 127u) / 255u);
+
+				const DWORD cA = (outA > 255u) ? 255u : outA;
+				const DWORD cR = (outR > cA) ? cA : outR;
+				const DWORD cG = (outG > cA) ? cA : outG;
+				const DWORD cB = (outB > cA) ? cA : outB;
+				dstRow[x] = (cA << 24) | (cR << 16) | (cG << 8) | cB;
+			}
+		}
+	}
+
 	void DrawClearTypeText(
 		ModernDIBBuffer& buf,
 		const CString& text,
@@ -581,16 +676,24 @@ namespace ModernUI
 		int fontSizePx,
 		bool bold,
 		COLORREF color,
-		UINT dtFlags)
+		UINT dtFlags,
+		bool onGlass)
 	{
 		if (!buf.IsValid() || text.IsEmpty() || rect.Width() <= 1 || rect.Height() <= 1)
 		{
 			return;
 		}
 
-		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold);
+		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold, onGlass);
 		if (hFont == NULL)
 		{
+			return;
+		}
+
+		if (onGlass)
+		{
+			CompositeHintedMaskText(buf, rect, text, hFont, color, dtFlags);
+			::DeleteObject(hFont);
 			return;
 		}
 
@@ -621,7 +724,8 @@ namespace ModernUI
 		int maxLines,
 		const CString& searchQuery,
 		std::vector<ClearTypeLineLayout>& outLines,
-		float& outFirstLineCenterY)
+		float& outFirstLineCenterY,
+		bool onGlass)
 	{
 		outLines.clear();
 		outFirstLineCenterY = static_cast<float>(rcCard.top) + static_cast<float>(rcCard.Height()) * 0.5f;
@@ -631,13 +735,13 @@ namespace ModernUI
 			return;
 		}
 
-		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold);
+		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold, onGlass);
 		if (hFont == NULL)
 		{
 			return;
 		}
 		HFONT hBoldFont = (!searchQuery.IsEmpty() && !bold)
-			? CreateResolvedGdiFont(fontName, fontSizePx, true)
+			? CreateResolvedGdiFont(fontName, fontSizePx, true, onGlass)
 			: NULL;
 
 		HFONT hOldFont = static_cast<HFONT>(::SelectObject(hdc, hFont));
@@ -848,19 +952,75 @@ namespace ModernUI
 		int fontSizePx,
 		bool bold,
 		COLORREF textColor,
-		COLORREF highlightColor)
+		COLORREF highlightColor,
+		bool onGlass)
 	{
 		if (!buf.IsValid() || lines.empty() || clipRect.Width() <= 1 || clipRect.Height() <= 1)
 		{
 			return;
 		}
 
-		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold);
+		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold, onGlass);
 		if (hFont == NULL)
 		{
 			return;
 		}
-		HFONT hBoldFont = bold ? NULL : CreateResolvedGdiFont(fontName, fontSizePx, true);
+		HFONT hBoldFont = bold ? NULL : CreateResolvedGdiFont(fontName, fontSizePx, true, onGlass);
+
+		if (onGlass)
+		{
+			HFONT hHitFont = (hBoldFont != NULL) ? hBoldFont : hFont;
+			for (size_t i = 0; i < lines.size(); ++i)
+			{
+				const ClearTypeLineLayout& line = lines[i];
+				if (line.text.IsEmpty() || line.rect.Width() <= 1 || line.rect.Height() <= 1)
+				{
+					continue;
+				}
+
+				const UINT lastFlag = line.isLastLine ? DT_END_ELLIPSIS : 0;
+				const UINT baseFlags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+
+				if (line.matchStart < 0 || line.matchLen <= 0)
+				{
+					CompositeHintedMaskText(buf, line.rect, line.text, hFont, textColor, baseFlags | lastFlag);
+				}
+				else
+				{
+					const CString pre = line.text.Left(line.matchStart);
+					const CString hit = line.text.Mid(line.matchStart, line.matchLen);
+					const CString post = line.text.Mid(line.matchStart + line.matchLen);
+
+					int curX = line.rect.left;
+					if (!pre.IsEmpty())
+					{
+						CRect rcPre(curX, line.rect.top, (std::min)(static_cast<int>(line.rect.right), line.matchX + 1), line.rect.bottom);
+						CompositeHintedMaskText(buf, rcPre, pre, hFont, textColor, baseFlags);
+						curX = line.matchX;
+					}
+
+					if (curX < line.rect.right && !hit.IsEmpty())
+					{
+						CRect rcHit(curX, line.rect.top, line.rect.right, line.rect.bottom);
+						CompositeHintedMaskText(buf, rcHit, hit, hHitFont, highlightColor, baseFlags | DT_END_ELLIPSIS);
+						curX = line.matchX + line.matchW;
+					}
+
+					if (!post.IsEmpty() && curX < line.rect.right)
+					{
+						CRect rcPost(curX, line.rect.top, line.rect.right, line.rect.bottom);
+						CompositeHintedMaskText(buf, rcPost, post, hFont, textColor, baseFlags | lastFlag);
+					}
+				}
+			}
+
+			if (hBoldFont != NULL)
+			{
+				::DeleteObject(hBoldFont);
+			}
+			::DeleteObject(hFont);
+			return;
+		}
 
 		HDC hdc = buf.DC();
 		HFONT hOldFont = static_cast<HFONT>(::SelectObject(hdc, hFont));

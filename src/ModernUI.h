@@ -120,7 +120,8 @@ namespace ModernUI
 		int fontSizePx,
 		bool bold,
 		COLORREF color,
-		UINT dtFlags);
+		UINT dtFlags,
+		bool onGlass = false);
 
 	void LayoutClearTypeLines(
 		HDC hdc,
@@ -133,7 +134,8 @@ namespace ModernUI
 		int maxLines,
 		const CString& searchQuery,
 		std::vector<ClearTypeLineLayout>& outLines,
-		float& outFirstLineCenterY);
+		float& outFirstLineCenterY,
+		bool onGlass = false);
 
 	void DrawClearTypeLines(
 		ModernDIBBuffer& buf,
@@ -143,7 +145,8 @@ namespace ModernUI
 		int fontSizePx,
 		bool bold,
 		COLORREF textColor,
-		COLORREF highlightColor);
+		COLORREF highlightColor,
+		bool onGlass = false);
 
 	float MeasureGdipTextWidth(
 		Gdiplus::Graphics& g,
