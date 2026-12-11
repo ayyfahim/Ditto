@@ -619,10 +619,10 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 				}
 
 				CRect rcMedia(
-					(std::max)(rcCard.left + 4, contentLeft),
-					rcCard.top + innerPadY,
+					(std::max)(static_cast<int>(rcCard.left + 4), contentLeft),
+					static_cast<int>(rcCard.top + innerPadY),
 					(std::max)(contentLeft + 8, contentRight),
-					(std::max)(rcCard.top + innerPadY + 8, rcCard.bottom - innerPadY));
+					(std::max)(static_cast<int>(rcCard.top + innerPadY + 8), static_cast<int>(rcCard.bottom - innerPadY)));
 
 				// GDI helpers: color swatch and image thumbnail
 				{
@@ -823,7 +823,11 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 
 						if (!tryRtf)
 						{
+							const float clipLeft = static_cast<float>(rcCard.left + innerPadX);
+							const float clipRight = static_cast<float>(contentRight);
+							g.SetClip(Gdiplus::RectF(clipLeft, static_cast<float>(rcCard.top), (std::max)(1.0f, clipRight - clipLeft), static_cast<float>(rcCard.Height())));
 							DrawModernRowText(g, rcMedia);
+							g.ResetClip();
 						}
 					}
 				}
@@ -851,7 +855,7 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 					}
 				}
 
-				buf.BlitTo(pDC->m_hDC, (std::max)(0, rcItem.left), rcItem.top);
+				buf.BlitTo(pDC->m_hDC, (std::max)(0L, rcItem.left), rcItem.top);
 				*pResult = CDRF_SKIPDEFAULT;
 				return;
 			}

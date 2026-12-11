@@ -9190,8 +9190,8 @@ void CQPasteWnd::PopulateThemesSubMenu(CMenu& themeMenu)
 		themeMenu.AppendMenu(flags, id, name);
 	}
 
-	const UINT classicFlags = MF_STRING | (activeThemeSetting == DEFAULT_THEME ? MF_CHECKED : MF_UNCHECKED);
-	themeMenu.AppendMenu(classicFlags, ID_QUICK_THEME_CLASSIC, DEFAULT_THEME);
+	const UINT classicFlags = MF_STRING | (activeThemeSetting == _T("(Ditto)") ? MF_CHECKED : MF_UNCHECKED);
+	themeMenu.AppendMenu(classicFlags, ID_QUICK_THEME_CLASSIC, _T("(Ditto)"));
 }
 
 void CQPasteWnd::ShowQuickThemeMenu(CPoint screenPt)
@@ -9221,7 +9221,7 @@ void CQPasteWnd::OnQuickSelectTheme(UINT nID)
 	}
 	else if (nID == ID_QUICK_THEME_CLASSIC)
 	{
-		chosenTheme = DEFAULT_THEME;
+		chosenTheme = _T("(Ditto)");
 	}
 	else
 	{
