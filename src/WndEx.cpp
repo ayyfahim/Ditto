@@ -89,7 +89,7 @@ BOOL CWndEx::Create(const CRect& crStart, CWnd* pParentWnd)
 	if (!AfxRegisterClass(&wc))
 		return FALSE;		
 	
-	return CWndEx::CreateEx(0, _T("QPasteClass"), _T("Quick Paste"), WS_POPUP | WS_THICKFRAME | WS_CAPTION,
+	return CWndEx::CreateEx(0, _T("QPasteClass"), _T("Quick Paste"), WS_POPUP | WS_THICKFRAME | WS_CAPTION | WS_CLIPCHILDREN,
 		crStart, pParentWnd, 0);
 }
 

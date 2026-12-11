@@ -22,10 +22,12 @@
 #include "CustomFriendsHelper.h"
 #include "ModernScrollBar.h"
 
-#define ID_QUICK_THEME_START    55000
-#define ID_QUICK_THEME_AUTO     55198
-#define ID_QUICK_THEME_CLASSIC  55199
-#define ID_QUICK_THEME_END      55199
+#define ID_QUICK_THEME_START      55000
+#define ID_QUICK_THEME_AUTO_MACOS 55196
+#define ID_QUICK_THEME_AUTO_GLASS 55197
+#define ID_QUICK_THEME_AUTO_WIN11 55198
+#define ID_QUICK_THEME_CLASSIC    55199
+#define ID_QUICK_THEME_END        55199
 
 class CMainTable
 {
@@ -202,6 +204,7 @@ public:
 	bool m_hoverTrafficGroup;
 	bool m_mouseTracking;
 	bool m_isWindowActive;
+	CString m_lastWindowTooltip;
 	std::vector<CString> m_quickThemeNames;
 
 	void ComputeModernLayout(int cx, int cy);
@@ -209,6 +212,7 @@ public:
 	void ApplyModernWindowTheme();
 	void ShowQuickThemeMenu(CPoint screenPt);
 	void PopulateThemesSubMenu(CMenu& themeMenu);
+	void UpdateHeaderButtonTooltip(int hoveredBtn);
 	int HitTestHeaderButton(CPoint clientPt) const;
 
     void RefreshNc();
@@ -664,6 +668,10 @@ public:
 	afx_msg LRESULT OnMouseLeave(WPARAM wParam, LPARAM lParam);
 	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
 	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
+	afx_msg void OnCaptureChanged(CWnd* pWnd);
 	afx_msg HITTEST_RET OnNcHitTest(CPoint point);
+	afx_msg void OnGetMinMaxInfo(MINMAXINFO* lpMMI);
+	afx_msg void OnWinIniChange(LPCTSTR lpszSection);
+	afx_msg LRESULT OnDwmColorizationColorChanged(WPARAM wParam, LPARAM lParam);
 	afx_msg void OnQuickSelectTheme(UINT nID);
 };

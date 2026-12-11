@@ -202,6 +202,7 @@ protected:
 	CDPI *m_windowDpi;
 	int m_hoveredItem;
 	bool m_bTrackingMouseLeave;
+	void UpdateHoveredItemFromCursor();
 
 
 	// Generated message map functions
@@ -222,6 +223,8 @@ protected:
 	afx_msg void MeasureItem(LPMEASUREITEMSTRUCT lpMeasureItemStruct);
 	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
 	afx_msg LRESULT OnMouseLeave(WPARAM wParam, LPARAM lParam);
+	afx_msg void OnSize(UINT nType, int cx, int cy);
+	afx_msg BOOL OnMouseWheel(UINT nFlags, short zDelta, CPoint pt);
 	DECLARE_MESSAGE_MAP()
 public:
 	afx_msg void OnKillFocus(CWnd* pNewWnd);

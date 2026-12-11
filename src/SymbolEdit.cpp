@@ -22,7 +22,9 @@ CSymbolEdit::CSymbolEdit() :
 	m_hSymbolIcon(NULL),
 	m_bInternalIcon(false),
 	m_colorPromptText(RGB(127, 127, 127)),
-	m_centerTextDiff(0)
+	m_centerTextDiff(0),
+	m_lastHeight(0),
+	m_trackingMouseLeave(false)
 {
 	m_fontPrompt.CreateFont(
 		16,                        // nHeight
@@ -58,6 +60,7 @@ CSymbolEdit::~CSymbolEdit()
 
 BEGIN_MESSAGE_MAP(CSymbolEdit, CEdit)
 	ON_WM_PAINT()
+	ON_WM_SIZE()
 	ON_MESSAGE(WM_SETFONT, OnSetFont)
 	//ON_MESSAGE(WM_EXITMENULOOP, OnMenuExit)
 	ON_WM_CTLCOLOR_REFLECT()
@@ -67,6 +70,9 @@ BEGIN_MESSAGE_MAP(CSymbolEdit, CEdit)
 	ON_WM_LBUTTONUP()
 	ON_WM_LBUTTONDOWN()
 	ON_WM_MOUSEMOVE()
+	ON_MESSAGE(WM_MOUSELEAVE, OnMouseLeave)
+	ON_WM_CHAR()
+	ON_WM_KEYDOWN()
 	ON_COMMAND_RANGE(RANGE_START, (RANGE_START + LIST_MAX_COUNT), OnSelectSearchString)
 	ON_WM_EXITSIZEMOVE()
 	//ON_WM_ERASEBKGND()
@@ -444,7 +450,7 @@ void CSymbolEdit::RecalcLayout()
 {
 	if (CGetSetOptions::m_Theme.IsModernStyle() && m_windowDpi != NULL)
 	{
-		SetMargins(m_windowDpi->Scale(2), m_windowDpi->Scale(38));
+		SetMargins(m_windowDpi->Scale(2), m_windowDpi->Scale(40));
 		return;
 	}
 
@@ -485,9 +491,6 @@ void CSymbolEdit::OnPaint()
 		GetWindowText(text);
 
 		DWORD margins = GetMargins();
-		CRect textRect(rect);
-		textRect.left += LOWORD(margins);
-		textRect.right -= HIWORD(margins);
 
 		ModernDIBBuffer buf(dc.m_hDC, rect.Width(), rect.Height());
 		if (buf.IsValid())
@@ -496,17 +499,33 @@ void CSymbolEdit::OnPaint()
 
 			if (!text.IsEmpty())
 			{
-				CDC* pMemDC = CDC::FromHandle(buf.DC());
-				CFont* oldFont = pMemDC->SelectObject(GetFont());
-				COLORREF oldColor = pMemDC->SetTextColor(theme.SearchTextBoxFocusText());
-				int oldBk = pMemDC->SetBkMode(TRANSPARENT);
-
-				pMemDC->DrawText(text, textRect, DT_SINGLELINE | DT_INTERNAL | DT_EDITCONTROL | DT_NOPREFIX);
-
-				pMemDC->SetBkMode(oldBk);
-				pMemDC->SetTextColor(oldColor);
-				pMemDC->SelectObject(oldFont);
+				// Delegate actual edit rendering to native EDIT so selection highlight,
+				// horizontal scrolling (ES_AUTOHSCROLL), and IME render authentically.
+				DefWindowProc(WM_PRINTCLIENT, reinterpret_cast<WPARAM>(buf.DC()), PRF_CLIENT);
 				buf.ForceOpaqueAlpha(&rect);
+			}
+			else if (!m_strPromptText.IsEmpty())
+			{
+				CRect promptRect(rect);
+				promptRect.left += LOWORD(margins);
+				promptRect.right -= m_windowDpi->Scale(focused ? 22 : 4);
+				LOGFONT lf = {};
+				if (GetFont() != NULL)
+				{
+					GetFont()->GetLogFont(&lf);
+				}
+				const int promptPx = (lf.lfHeight != 0)
+					? (std::max)(10, abs(static_cast<int>(lf.lfHeight)))
+					: m_windowDpi->Scale(14);
+				ModernUI::DrawClearTypeText(
+					buf,
+					m_strPromptText,
+					promptRect,
+					theme.FontFamily(),
+					promptPx,
+					false,
+					theme.SearchBoxPlaceholder(),
+					DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 			}
 
 			{
@@ -515,36 +534,8 @@ void CSymbolEdit::OnPaint()
 				{
 					Gdiplus::Graphics& g = gs.G();
 
-					if (text.IsEmpty() && !m_strPromptText.IsEmpty())
-					{
-						CRect promptRect(rect);
-						promptRect.left += LOWORD(margins);
-						promptRect.right -= m_windowDpi->Scale(focused ? 20 : 4);
-						LOGFONT lf = {};
-						if (GetFont() != NULL)
-						{
-							GetFont()->GetLogFont(&lf);
-						}
-						const float promptPx = (lf.lfHeight != 0)
-							? static_cast<float>(abs(lf.lfHeight))
-							: (14.0f * scale);
-						ModernUI::DrawGdipText(
-							g,
-							m_strPromptText,
-							ModernUI::ToRectF(promptRect),
-							theme.FontFamily(),
-							promptPx,
-							false,
-							ModernUI::ToGdipColor(theme.SearchBoxPlaceholder(), 255),
-							Gdiplus::StringAlignmentNear,
-							Gdiplus::StringAlignmentCenter,
-							true,
-							true,
-							false);
-					}
-
 					int right = rect.right;
-					const int btnW = m_windowDpi->Scale(18);
+					const int btnW = m_windowDpi->Scale(19);
 					if (text.GetLength() > 0 || focused)
 					{
 						m_searchesButtonRect.SetRect(right - btnW, 0, right, rect.bottom);
@@ -554,9 +545,12 @@ void CSymbolEdit::OnPaint()
 						Gdiplus::RectF btnF = ModernUI::ToRectF(m_searchesButtonRect);
 						if (m_mouseHoveringOverSearches || m_mouseDownOnSearches)
 						{
-							const float pad = 1.0f * scale;
-							Gdiplus::RectF pill(btnF.X + pad, btnF.Y + (btnF.Height - btnW + 2 * pad) * 0.5f, btnW - 2 * pad, btnW - 2 * pad);
-							ModernUI::FillRoundedRect(g, pill, pill.Width * 0.5f, ModernUI::ToGdipColor(theme.IconHoverBG(), 255));
+							const float pillSz = (std::min)(btnF.Width, btnF.Height) - 2.0f * scale;
+							if (pillSz > 4.0f)
+							{
+								Gdiplus::RectF pill(btnF.X + (btnF.Width - pillSz) * 0.5f, btnF.Y + (btnF.Height - pillSz) * 0.5f, pillSz, pillSz);
+								ModernUI::FillRoundedRect(g, pill, pillSz * 0.5f, ModernUI::ToGdipColor(theme.IconHoverBG(), 255));
+							}
 						}
 						Gdiplus::RectF ico(btnF.X + (btnF.Width - iconSz) * 0.5f, btnF.Y + (btnF.Height - iconSz) * 0.5f, iconSz, iconSz);
 						ModernUI::DrawVectorIcon(g, ModernIcon::ChevronDown, ico, ModernUI::ToGdipColor(theme.IconColor(), 255), 1.45f * scale);
@@ -573,9 +567,12 @@ void CSymbolEdit::OnPaint()
 						Gdiplus::RectF btnF = ModernUI::ToRectF(m_closeButtonRect);
 						if (m_mouseHoveringOverClose || m_mouseDownOnClose)
 						{
-							const float pad = 1.0f * scale;
-							Gdiplus::RectF pill(btnF.X + pad, btnF.Y + (btnF.Height - btnW + 2 * pad) * 0.5f, btnW - 2 * pad, btnW - 2 * pad);
-							ModernUI::FillRoundedRect(g, pill, pill.Width * 0.5f, ModernUI::ToGdipColor(theme.IconHoverBG(), 255));
+							const float pillSz = (std::min)(btnF.Width, btnF.Height) - 2.0f * scale;
+							if (pillSz > 4.0f)
+							{
+								Gdiplus::RectF pill(btnF.X + (btnF.Width - pillSz) * 0.5f, btnF.Y + (btnF.Height - pillSz) * 0.5f, pillSz, pillSz);
+								ModernUI::FillRoundedRect(g, pill, pillSz * 0.5f, ModernUI::ToGdipColor(theme.IconHoverBG(), 255));
+							}
 						}
 						Gdiplus::RectF ico(btnF.X + (btnF.Width - iconSz) * 0.5f, btnF.Y + (btnF.Height - iconSz) * 0.5f, iconSz, iconSz);
 						ModernUI::DrawVectorIcon(g, ModernIcon::Clear, ico, ModernUI::ToGdipColor(theme.IconColor(), 255), 1.45f * scale);
@@ -732,6 +729,16 @@ void CSymbolEdit::OnSize(UINT nType, int cx, int cy)
 	CEdit::OnSize(nType, cx, cy);
 
 	RecalcLayout();
+
+	if (CGetSetOptions::m_Theme.IsModernStyle() && cy > 0)
+	{
+		if (cy != m_lastHeight)
+		{
+			m_lastHeight = cy;
+			::SetWindowPos(m_hWnd, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+		}
+		Invalidate(FALSE);
+	}
 }
 
 LRESULT CSymbolEdit::OnSetFont(WPARAM wParam, LPARAM lParam)
@@ -739,6 +746,11 @@ LRESULT CSymbolEdit::OnSetFont(WPARAM wParam, LPARAM lParam)
 	DefWindowProc(WM_SETFONT, wParam, lParam);
 
 	RecalcLayout();
+	if (CGetSetOptions::m_Theme.IsModernStyle() && ::IsWindow(m_hWnd))
+	{
+		::SetWindowPos(m_hWnd, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+		Invalidate(FALSE);
+	}
 
 	return 0;
 }
@@ -779,10 +791,11 @@ HBRUSH CSymbolEdit::CtlColor(CDC* pDC, UINT n)
 
 void CSymbolEdit::OnSetFocus(CWnd* pOldWnd)
 {
-	//OutputDebugString(_T("OnSetFocus \r\n"));
-
-	//was seeing issues when refreshing non client area inline, do it delayed
-	SetTimer(1, 500, NULL);
+	if (!CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		//was seeing issues when refreshing non client area inline, do it delayed
+		SetTimer(1, 500, NULL);
+	}
 	
 	CWnd *pWnd = GetParent();
 	if (pWnd)
@@ -800,17 +813,20 @@ void CSymbolEdit::OnSetFocus(CWnd* pOldWnd)
 	CEdit::OnSetFocus(pOldWnd);
 	if (CGetSetOptions::m_Theme.IsModernStyle())
 	{
+		::SetWindowPos(m_hWnd, NULL, 0, 0, 0, 0, SWP_DRAWFRAME | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
 		Invalidate(FALSE);
 	}
 }
 
 void CSymbolEdit::OnKillFocus(CWnd* pNewWnd)
 {
-	//OutputDebugString(_T("OnKillFocus \r\n"));
 	AddToSearchHistory();
 
-	//was seeing issues when refreshing non client area inline, do it delayed
-	SetTimer(1, 500, NULL);
+	if (!CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		//was seeing issues when refreshing non client area inline, do it delayed
+		SetTimer(1, 500, NULL);
+	}
 	
 	CEdit::OnKillFocus(pNewWnd);
 	if (CGetSetOptions::m_Theme.IsModernStyle())
@@ -819,6 +835,7 @@ void CSymbolEdit::OnKillFocus(CWnd* pNewWnd)
 		{
 			pWnd->Invalidate(FALSE);
 		}
+		::SetWindowPos(m_hWnd, NULL, 0, 0, 0, 0, SWP_DRAWFRAME | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
 		Invalidate(FALSE);
 	}
 }
@@ -914,18 +931,27 @@ void CSymbolEdit::OnLButtonDown(UINT nFlags, CPoint point)
 
 void CSymbolEdit::OnMouseMove(UINT nFlags, CPoint point)
 {
+	if (!m_trackingMouseLeave)
+	{
+		TRACKMOUSEEVENT tme = { sizeof(TRACKMOUSEEVENT) };
+		tme.dwFlags = TME_LEAVE;
+		tme.hwndTrack = m_hWnd;
+		::TrackMouseEvent(&tme);
+		m_trackingMouseLeave = true;
+	}
+
 	if (m_closeButtonRect.PtInRect(point))
 	{
 		if (m_mouseHoveringOverClose == false)
 		{
 			m_mouseHoveringOverClose = true;
-			InvalidateRect(m_closeButtonRect);
+			InvalidateRect(m_closeButtonRect, FALSE);
 		}
 	}
-	else if(m_mouseHoveringOverClose)
+	else if (m_mouseHoveringOverClose)
 	{
 		m_mouseHoveringOverClose = false;
-		InvalidateRect(m_closeButtonRect);
+		InvalidateRect(m_closeButtonRect, FALSE);
 	}
 
 	if (m_searchesButtonRect.PtInRect(point))
@@ -933,16 +959,55 @@ void CSymbolEdit::OnMouseMove(UINT nFlags, CPoint point)
 		if (m_mouseHoveringOverSearches == false)
 		{
 			m_mouseHoveringOverSearches = true;
-			InvalidateRect(m_searchesButtonRect);
+			InvalidateRect(m_searchesButtonRect, FALSE);
 		}
 	}
 	else if (m_mouseHoveringOverSearches)
 	{
 		m_mouseHoveringOverSearches = false;
-		InvalidateRect(m_searchesButtonRect);
+		InvalidateRect(m_searchesButtonRect, FALSE);
 	}
 
 	CEdit::OnMouseMove(nFlags, point);
+
+	if (CGetSetOptions::m_Theme.IsModernStyle() && (nFlags & MK_LBUTTON))
+	{
+		Invalidate(FALSE);
+	}
+}
+
+LRESULT CSymbolEdit::OnMouseLeave(WPARAM wParam, LPARAM lParam)
+{
+	m_trackingMouseLeave = false;
+	if (m_mouseHoveringOverClose)
+	{
+		m_mouseHoveringOverClose = false;
+		InvalidateRect(m_closeButtonRect, FALSE);
+	}
+	if (m_mouseHoveringOverSearches)
+	{
+		m_mouseHoveringOverSearches = false;
+		InvalidateRect(m_searchesButtonRect, FALSE);
+	}
+	return 0;
+}
+
+void CSymbolEdit::OnChar(UINT nChar, UINT nRepCnt, UINT nFlags)
+{
+	CEdit::OnChar(nChar, nRepCnt, nFlags);
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		Invalidate(FALSE);
+	}
+}
+
+void CSymbolEdit::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
+{
+	CEdit::OnKeyDown(nChar, nRepCnt, nFlags);
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		Invalidate(FALSE);
+	}
 }
 
 void CSymbolEdit::OnSelectSearchString(UINT idIn)
@@ -1019,10 +1084,6 @@ BOOL CSymbolEdit::OnEraseBkgnd(CDC* pDC)
 
 void CSymbolEdit::OnNcCalcSize(BOOL bCalcValidRects, NCCALCSIZE_PARAMS* lpncsp)
 {
-	CString text;
-	GetWindowText(text);
-
-	//if (text.GetLength() > 0 || this == GetFocus())
 	if (m_windowDpi != NULL)
 	{
 		const bool isModern = CGetSetOptions::m_Theme.IsModernStyle();
@@ -1034,37 +1095,35 @@ void CSymbolEdit::OnNcCalcSize(BOOL bCalcValidRects, NCCALCSIZE_PARAMS* lpncsp)
 			lpncsp->rgrc[0].bottom -= m_windowDpi->Scale(1);
 		}
 
-		CRect rectWnd, rectClient;
-
-		////calculate client area height needed for a font
+		// Calculate client area height needed for current font
 		CFont *pFont = GetFont();
-		CRect rectText;
-
+		CRect rectText(0, 0, 0, 0);
 
 		CDC *pDC = GetDC();
-
-		CFont *pOld = pDC->SelectObject(pFont);
-		pDC->DrawText("Ky", rectText, DT_CALCRECT | DT_LEFT);
-		UINT uiVClientHeight = rectText.Height();
-
-		pDC->SelectObject(pOld);
-		ReleaseDC(pDC);
-
-
-
-		////calculate NC area to center text.
-
-		//GetClientRect(rectClient);
-		GetWindowRect(rectWnd);
-
-		if (!isModern)
+		if (pDC != NULL)
 		{
-			rectWnd.DeflateRect(m_windowDpi->Scale(1), m_windowDpi->Scale(1));
+			CFont *pOld = (pFont != NULL) ? pDC->SelectObject(pFont) : NULL;
+			pDC->DrawText(_T("Ky"), rectText, DT_CALCRECT | DT_LEFT);
+			if (pOld != NULL)
+			{
+				pDC->SelectObject(pOld);
+			}
+			ReleaseDC(pDC);
 		}
 
-		m_centerTextDiff = (rectWnd.Height() - uiVClientHeight) / 2;
+		int uiVClientHeight = rectText.Height();
+		if (uiVClientHeight <= 0)
+		{
+			uiVClientHeight = m_windowDpi->Scale(16);
+		}
 
-		if (m_centerTextDiff < 0 || m_centerTextDiff > uiVClientHeight)
+		// Use proposed new window rect (lpncsp->rgrc[0]), NOT stale GetWindowRect
+		CRect rectWnd(lpncsp->rgrc[0]);
+		const int availHeight = rectWnd.Height();
+
+		m_centerTextDiff = (availHeight - uiVClientHeight) / 2;
+
+		if (m_centerTextDiff < 0 || m_centerTextDiff * 2 >= availHeight)
 		{
 			m_centerTextDiff = 0;
 		}
@@ -1072,29 +1131,6 @@ void CSymbolEdit::OnNcCalcSize(BOOL bCalcValidRects, NCCALCSIZE_PARAMS* lpncsp)
 		lpncsp->rgrc[0].top += m_centerTextDiff;
 		lpncsp->rgrc[0].bottom -= m_centerTextDiff;
 	}
-
-	//ClientToScreen(rectClient);
-
-	//UINT uiCenterOffset = (rectWnd.Height() - uiVClientHeight) / 2;
-	//UINT uiCY = (rectWnd.Heig%ht() - rectClient.Height()) / 2;
-	//UINT uiCX = (rectWnd.Width() - rectClient.Width()) / 2;
-
-	//rectWnd.OffsetRect(-rectWnd.left, -rectWnd.top);
-	//m_rectNCTop = rectWnd;
-		
-	//m_rectNCTop.DeflateRect(uiCX, uiCY, uiCX, uiCenterOffset + uiVClientHeight + uiCY);
-
-	//m_rectNCBottom = rectWnd;
-
-	//m_rectNCBottom.DeflateRect(uiCX, uiCenterOffset + uiVClientHeight + uiCY, uiCX, uiCY);
-
-	//lpncsp->rgrc[0].top += uiCenterOffset;
-	//lpncsp->rgrc[0].bottom -= uiCenterOffset;
-
-	//lpncsp->rgrc[0].left += uiCX;
-	//lpncsp->rgrc[0].right -= uiCY;
-
-	//CEdit::OnNcCalcSize(bCalcValidRects, lpncsp);
 }
 
 

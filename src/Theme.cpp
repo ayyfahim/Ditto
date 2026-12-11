@@ -16,6 +16,63 @@ namespace
 		DWORD attrs = ::GetFileAttributes(path);
 		return (attrs != INVALID_FILE_ATTRIBUTES) && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 	}
+	COLORREF BlendColor(COLORREF base, COLORREF target, float t)
+	{
+		const float inv = 1.0f - t;
+		const BYTE r = static_cast<BYTE>(GetRValue(base) * inv + GetRValue(target) * t + 0.5f);
+		const BYTE g = static_cast<BYTE>(GetGValue(base) * inv + GetGValue(target) * t + 0.5f);
+		const BYTE b = static_cast<BYTE>(GetBValue(base) * inv + GetBValue(target) * t + 0.5f);
+		return RGB(r, g, b);
+	}
+
+	double PerceivedLuminance(COLORREF c)
+	{
+		return (0.299 * GetRValue(c) + 0.587 * GetGValue(c) + 0.114 * GetBValue(c)) / 255.0;
+	}
+}
+
+bool CTheme::IsAutoThemeName(const CString& csTheme)
+{
+	return csTheme.IsEmpty() ||
+		csTheme.CompareNoCase(_T("macOS (Auto)")) == 0 ||
+		csTheme.CompareNoCase(_T("macOS Glass (Auto)")) == 0 ||
+		csTheme.CompareNoCase(_T("Win11 Fluent (Auto)")) == 0;
+}
+
+CString CTheme::ResolveAutoThemeName(const CString& csTheme)
+{
+	const bool isDark = (DarkAppWindows10Setting() != FALSE);
+
+	if (csTheme.IsEmpty() || csTheme.CompareNoCase(_T("macOS (Auto)")) == 0)
+	{
+		if (isDark)
+		{
+			return ThemeXmlExists(_T("macOS Dark")) ? _T("macOS Dark") : _T("DarkerDitto");
+		}
+		return ThemeXmlExists(_T("macOS Light")) ? _T("macOS Light") : _T("");
+	}
+
+	if (csTheme.CompareNoCase(_T("macOS Glass (Auto)")) == 0)
+	{
+		if (isDark)
+		{
+			return ThemeXmlExists(_T("macOS Glass Dark")) ? _T("macOS Glass Dark")
+				: (ThemeXmlExists(_T("macOS Dark")) ? _T("macOS Dark") : _T("DarkerDitto"));
+		}
+		return ThemeXmlExists(_T("macOS Glass Light")) ? _T("macOS Glass Light")
+			: (ThemeXmlExists(_T("macOS Light")) ? _T("macOS Light") : _T(""));
+	}
+
+	if (csTheme.CompareNoCase(_T("Win11 Fluent (Auto)")) == 0)
+	{
+		if (isDark)
+		{
+			return ThemeXmlExists(_T("Win11 Fluent Dark")) ? _T("Win11 Fluent Dark") : _T("DarkerDitto");
+		}
+		return ThemeXmlExists(_T("Win11 Fluent Light")) ? _T("Win11 Fluent Light") : _T("");
+	}
+
+	return csTheme;
 }
 
 CTheme::CTheme(void)
@@ -23,6 +80,8 @@ CTheme::CTheme(void)
 	m_lFileVersion = 0;
 	m_LastWriteTime = 0;
 	m_lastTheme = _T("");
+	m_lastFollowWindows = false;
+	m_lastWindowsAccent = CLR_NONE;
 
 	LoadDefaults();
 }
@@ -93,8 +152,8 @@ void CTheme::LoadDefaults()
 	m_itemPaddingX = 10;
 	m_itemPaddingY = 6;
 	m_itemGap = 4;
-	m_headerHeight = 36;
-	m_footerHeight = 26;
+	m_headerHeight = 38;
+	m_footerHeight = 28;
 
 	m_listBoxHoverBG = RGB(232, 232, 237);
 	m_listBoxHoverText = RGB(0, 0, 0);
@@ -121,28 +180,17 @@ void CTheme::LoadDefaults()
 
 bool CTheme::Load(CString csTheme, bool bHeaderOnly, bool bCheckLastWriteTime)
 {
-	bool followWindows10Theme = false;
-	if (csTheme.IsEmpty())
+	const bool followWindows10Theme = IsAutoThemeName(csTheme);
+	if (followWindows10Theme)
 	{
-		followWindows10Theme = true;
+		csTheme = ResolveAutoThemeName(csTheme);
+		Log(StrF(_T("Resolved auto Windows theme to: %s"), csTheme.IsEmpty() ? _T("(Default)") : csTheme));
+	}
 
-		if (DarkAppWindows10Setting())
-		{
-			if (ThemeXmlExists(_T("macOS Dark")))
-			{
-				csTheme = _T("macOS Dark");
-			}
-			else
-			{
-				csTheme = _T("DarkerDitto");
-			}
-			Log(_T("Loading theme based on windows setting of dark mode for apps"));
-		}
-		else if (ThemeXmlExists(_T("macOS Light")))
-		{
-			csTheme = _T("macOS Light");
-			Log(_T("Loading modern light theme based on windows light mode"));
-		}
+	COLORREF currentWinAccent = CLR_NONE;
+	if (followWindows10Theme)
+	{
+		GetWindowsAccentColorRGB(currentWinAccent);
 	}
 
 	if (csTheme.IsEmpty() || csTheme == _T("Ditto") || csTheme == _T("(Default)") || csTheme == _T("(Ditto)"))
@@ -156,6 +204,8 @@ bool CTheme::Load(CString csTheme, bool bHeaderOnly, bool bCheckLastWriteTime)
 
 		m_LastWriteTime = 0;
 		m_lastTheme = _T("");
+		m_lastFollowWindows = followWindows10Theme;
+		m_lastWindowsAccent = currentWinAccent;
 
 		Log(_T("Loading default ditto values for themes"));
 
@@ -168,10 +218,12 @@ bool CTheme::Load(CString csTheme, bool bHeaderOnly, bool bCheckLastWriteTime)
 
 	__int64 LastWrite = GetLastWriteTime(csPath);
 
-	if(bCheckLastWriteTime)
-	{	
-		if(m_lastTheme == csTheme &&
-			LastWrite == m_LastWriteTime)
+	if (bCheckLastWriteTime)
+	{
+		if (m_lastTheme == csTheme &&
+			LastWrite == m_LastWriteTime &&
+			m_lastFollowWindows == followWindows10Theme &&
+			(!followWindows10Theme || m_lastWindowsAccent == currentWinAccent))
 		{
 			return true;
 		}
@@ -181,6 +233,8 @@ bool CTheme::Load(CString csTheme, bool bHeaderOnly, bool bCheckLastWriteTime)
 
 	m_LastWriteTime = LastWrite;
 	m_lastTheme = csTheme;
+	m_lastFollowWindows = followWindows10Theme;
+	m_lastWindowsAccent = currentWinAccent;
 
 	Log(StrF(_T("Loading Theme %s"), csPath));
 
@@ -367,12 +421,57 @@ bool CTheme::Load(CString csTheme, bool bHeaderOnly, bool bCheckLastWriteTime)
 	LoadColor(ItemHeader, "IconHoverBG", m_iconHoverBG, true);
 	LoadColor(ItemHeader, "ListSmallQuickPasteIndexColor", m_listSmallQuickPasteIndexColor, true);
 
-	if (followWindows10Theme && !IsModernStyle())
+	if (followWindows10Theme)
 	{
-		LoadWindowsAccentColor();
+		if (IsModernStyle())
+		{
+			ApplyModernWindowsAccent();
+		}
+		else
+		{
+			LoadWindowsAccentColor();
+		}
 	}
 
 	return true;
+}
+
+void CTheme::ApplyModernWindowsAccent()
+{
+	COLORREF accent = CLR_NONE;
+	if (!GetWindowsAccentColorRGB(accent))
+	{
+		return;
+	}
+
+	// Keep accent legible and balanced on dark or light surfaces
+	COLORREF harmonized = accent;
+	double lum = PerceivedLuminance(harmonized);
+	if (m_isDarkTheme)
+	{
+		if (lum < 0.34)
+		{
+			harmonized = BlendColor(harmonized, RGB(255, 255, 255), 0.28f);
+		}
+	}
+	else
+	{
+		if (lum > 0.68)
+		{
+			harmonized = BlendColor(harmonized, RGB(0, 0, 0), 0.28f);
+		}
+	}
+
+	m_accentColor = harmonized;
+	m_searchTextBoxFocusBorder = harmonized;
+	m_searchTextHighlight = m_isDarkTheme ? BlendColor(harmonized, RGB(255, 255, 255), 0.30f) : harmonized;
+	m_BorderTopMost = harmonized;
+
+	if (m_windowStyle == ThemeWindowStyle::MacOS)
+	{
+		m_ListBoxSelectedBG = harmonized;
+		m_ListBoxSelectedText = (PerceivedLuminance(harmonized) > 0.62) ? RGB(17, 17, 20) : RGB(255, 255, 255);
+	}
 }
 
 void CTheme::LoadWindowsAccentColor()

@@ -1,4 +1,4 @@
-﻿// This is an open source non-commercial project. Dear PVS-Studio, please check it.
+// This is an open source non-commercial project. Dear PVS-Studio, please check it.
 // PVS-Studio Static Code Analyzer for C, C++ and C#: http://www.viva64.com
 
 #include "stdafx.h"
@@ -392,7 +392,11 @@ BEGIN_MESSAGE_MAP(CQPasteWnd, CWndEx)
 	ON_MESSAGE(WM_MOUSELEAVE, OnMouseLeave)
 	ON_WM_LBUTTONDOWN()
 	ON_WM_LBUTTONUP()
+	ON_WM_CAPTURECHANGED()
 	ON_WM_NCHITTEST()
+	ON_WM_GETMINMAXINFO()
+	ON_WM_WININICHANGE()
+	ON_MESSAGE(0x0320, OnDwmColorizationColorChanged)
 	ON_COMMAND_RANGE(ID_QUICK_THEME_START, ID_QUICK_THEME_END, OnQuickSelectTheme)
 END_MESSAGE_MAP()
 
@@ -705,21 +709,24 @@ void CQPasteWnd::MoveControls()
 		{
 			m_search.ShowWindow(SW_HIDE);
 			m_lstHeader.ShowWindow(SW_HIDE);
-			m_modernScrollBar.ShowWindow(SW_HIDE);
-			m_modernScrollBarHorz.ShowWindow(SW_HIDE);
+			m_modernScrollBar.Hide(false);
+			m_modernScrollBarHorz.Hide(false);
+			Invalidate(FALSE);
 			return;
 		}
 
 		auto S = [this](int px) { return m_DittoWindow.m_dpi.Scale(px); };
 		m_search.ShowWindow(SW_SHOW);
 		m_search.MoveWindow(
-			m_rcSearchPill.left + S(30),
-			m_rcSearchPill.top + S(4),
-			max(S(20), m_rcSearchPill.Width() - S(36)),
-			max(S(18), m_rcSearchPill.Height() - S(8)));
+			m_rcSearchPill.left + S(32),
+			m_rcSearchPill.top + S(3),
+			(std::max)(S(24), static_cast<int>(m_rcSearchPill.Width()) - S(38)),
+			(std::max)(S(18), static_cast<int>(m_rcSearchPill.Height()) - S(6)),
+			FALSE);
+		m_search.Invalidate(FALSE);
 
-		int listW = max(1, m_rcListVisible.Width());
-		int listH = max(1, m_rcListVisible.Height());
+		int listW = (std::max)(1, static_cast<int>(m_rcListVisible.Width()));
+		int listH = (std::max)(1, static_cast<int>(m_rcListVisible.Height()));
 		int extraSize = 0;
 
 		bool hideNativeScrollbar = CGetSetOptions::m_useModernScrollBar ||
@@ -728,56 +735,77 @@ void CQPasteWnd::MoveControls()
 		if (hideNativeScrollbar)
 		{
 			extraSize = m_DittoWindow.m_dpi.Scale(::GetSystemMetrics(SM_CXVSCROLL));
-
-			CRgn rgnRect;
-			rgnRect.CreateRectRgn(0, 0, listW, listH);
-			m_lstHeader.SetWindowRgn(rgnRect, TRUE);
-		}
-		else
-		{
-			m_lstHeader.SetWindowRgn(NULL, TRUE);
 		}
 
 		m_modernScrollBar.SetVisibleBounds(m_rcListVisible);
 		m_modernScrollBarHorz.SetVisibleBounds(m_rcListVisible);
+		m_modernScrollBarHorz.Hide(false);
 
 		if (m_noSearchResults &&
 			(m_strSearch != _T("") || m_bShowStarredClips))
 		{
 			m_lstHeader.ShowWindow(SW_HIDE);
-			m_modernScrollBar.ShowWindow(SW_HIDE);
-			m_modernScrollBarHorz.ShowWindow(SW_HIDE);
+			m_modernScrollBar.Hide(false);
 		}
 		else
 		{
+			// Reset any horizontal scroll offset from classic mode before sizing column 0
+			int hScrollPos = m_lstHeader.GetScrollPos(SB_HORZ);
+			if (hScrollPos != 0)
+			{
+				m_lstHeader.Scroll(CSize(-hScrollPos, 0));
+			}
+
 			m_lstHeader.ShowWindow(SW_SHOW);
 			m_lstHeader.MoveWindow(
 				m_rcListVisible.left,
 				m_rcListVisible.top,
 				listW + extraSize,
-				listH + extraSize + 1);
+				listH + extraSize + 1,
+				FALSE);
+
+			if (hideNativeScrollbar)
+			{
+				CRgn rgnRect;
+				if (rgnRect.CreateRectRgn(0, 0, listW, listH))
+				{
+					if (m_lstHeader.SetWindowRgn(static_cast<HRGN>(rgnRect.GetSafeHandle()), FALSE) != 0)
+					{
+						rgnRect.Detach();
+					}
+				}
+			}
+			else
+			{
+				m_lstHeader.SetWindowRgn(NULL, FALSE);
+			}
+
+			// Match column 0 width strictly to visible client width so SB_HORZ never activates
+			CRect rcListClient;
+			m_lstHeader.GetClientRect(&rcListClient);
+			int colW = hideNativeScrollbar ? listW : static_cast<int>(rcListClient.Width());
+			colW = (std::max)(1, colW - 1);
+			if (m_lstHeader.GetColumnWidth(0) != colW)
+			{
+				m_lstHeader.SetColumnWidth(0, colW);
+			}
+
+			m_lstHeader.Invalidate(FALSE);
 
 			if (CGetSetOptions::m_useModernScrollBar)
 			{
 				if (CGetSetOptions::m_showScrollBar)
 				{
-					m_modernScrollBar.UpdateScrollBar();
 					m_modernScrollBar.Show(false);
-					m_modernScrollBarHorz.UpdateScrollBar();
-					m_modernScrollBarHorz.Show(false);
 				}
 				else
 				{
 					m_modernScrollBar.UpdateScrollBar();
-					m_modernScrollBar.Hide(false);
-					m_modernScrollBarHorz.UpdateScrollBar();
-					m_modernScrollBarHorz.Hide(false);
 				}
 			}
 			else
 			{
 				m_modernScrollBar.Hide(false);
-				m_modernScrollBarHorz.Hide(false);
 			}
 		}
 
@@ -790,6 +818,10 @@ void CQPasteWnd::MoveControls()
 	m_systemMenu.ShowWindow(SW_SHOW);
 	m_modernScrollBar.SetVisibleBounds(CRect(0, 0, 0, 0));
 	m_modernScrollBarHorz.SetVisibleBounds(CRect(0, 0, 0, 0));
+	if (m_lstHeader.GetColumnWidth(0) != 2500)
+	{
+		m_lstHeader.SetColumnWidth(0, 2500);
+	}
 
 	//Hide the two pixels of space at the top, not sure where this is coming from
 	int topOfListBox = 0;
@@ -1113,8 +1145,14 @@ BOOL CQPasteWnd::ShowQPasteWindow(BOOL bFillList)
 
 	Log(StrF(_T("Start - ShowQPasteWindow - Fill List: %d, array count: %d"), bFillList, m_listItems.size()));
 
-	//Ensure we have the latest theme file, this checks the last write time so it doesn't read the file each time
+	//Ensure we have the latest theme file, this checks the last write time and Windows light/dark/accent changes
+	const CString prevResolvedTheme = CGetSetOptions::m_Theme.LastThemeName();
+	const bool prevDark = CGetSetOptions::m_Theme.IsDarkTheme();
+	const COLORREF prevAccent = CGetSetOptions::m_Theme.AccentColor();
 	CGetSetOptions::m_Theme.Load(CGetSetOptions::GetTheme(), false, true);
+	const bool themeDidChange = (prevResolvedTheme != CGetSetOptions::m_Theme.LastThemeName()) ||
+		(prevDark != CGetSetOptions::m_Theme.IsDarkTheme()) ||
+		(prevAccent != CGetSetOptions::m_Theme.AccentColor());
 
 	SetCaptionColorActive(CGetSetOptions::m_bShowPersistent, theApp.GetConnectCV());
 	int captionPos = CGetSetOptions::m_Theme.ForceCaptionTop() ? CAPTION_TOP : CGetSetOptions::GetCaptionPos();
@@ -1122,6 +1160,12 @@ BOOL CQPasteWnd::ShowQPasteWindow(BOOL bFillList)
 	SetCaptionOn(captionPos, true, captionSize, CGetSetOptions::m_Theme.GetCaptionFontSize());
 
 	ApplyModernWindowTheme();
+	if (themeDidChange)
+	{
+		UpdateFont();
+		RefreshScrollBarColors();
+		m_search.Invalidate(FALSE);
+	}
 	m_isWindowActive = true;
 
 	UpdateStatus();
@@ -1565,7 +1609,11 @@ void CQPasteWnd::UpdateStatus(bool bRepaintImmediately)
 		title += theApp.m_Language.GetString("No_Target", "No target");
 	}
 
-	SetToolTipText(title);
+	m_lastWindowTooltip = title;
+	if (!CGetSetOptions::m_Theme.IsModernStyle() || m_hoveredHeaderBtn == 0)
+	{
+		SetToolTipText(title);
+	}
 
 	CString windowTitle = _T(QPASTE_TITLE);
 
@@ -6234,6 +6282,11 @@ void CQPasteWnd::OnNcLButtonDblClk(UINT nHitTest, CPoint point)
 			break;
 		case ROLLES_UP_WINDOW:
 			MinMaxWindow();
+			if (CGetSetOptions::m_Theme.IsModernStyle())
+			{
+				MoveControls();
+				Invalidate(FALSE);
+			}
 			break;
 		}
 	}
@@ -6816,15 +6869,30 @@ LRESULT CQPasteWnd::OnUpdateScrollBar(WPARAM wParam, LPARAM lParam)
 	// Update modern scrollbar position when list scrolls (only if enabled)
 	if (CGetSetOptions::m_useModernScrollBar)
 	{
+		const bool isModern = CGetSetOptions::m_Theme.IsModernStyle();
 		if (wParam == TRUE)
 		{
 			m_modernScrollBar.Show(false);
-			m_modernScrollBarHorz.Show(false);
+			if (isModern)
+			{
+				m_modernScrollBarHorz.Hide(false);
+			}
+			else
+			{
+				m_modernScrollBarHorz.Show(false);
+			}
 		}
 		else
 		{
 			m_modernScrollBar.UpdateScrollBar();
-			m_modernScrollBarHorz.UpdateScrollBar();
+			if (isModern)
+			{
+				m_modernScrollBarHorz.Hide(false);
+			}
+			else
+			{
+				m_modernScrollBarHorz.UpdateScrollBar();
+			}
 		}
 	}
 	return 0;
@@ -8505,7 +8573,7 @@ void CQPasteWnd::SetTransparency(int percent)
 
 void CQPasteWnd::SetCurrentTransparency()
 {
-	if (CGetSetOptions::m_Theme.HasGlassBackdrop())
+	if (ModernUI::IsGlassBackdropActive(CGetSetOptions::m_Theme))
 	{
 		// Layered alpha conflicts with Windows 11 DWM Acrylic/Mica system backdrops
 		m_Alpha.SetTransparent(FALSE);
@@ -8832,12 +8900,15 @@ void CQPasteWnd::OnUpdateSpecialpastePasteAsImage(CCmdUI* pCmdUI)
 
 void CQPasteWnd::ApplyModernWindowTheme()
 {
-	ModernUI::ApplyAppDarkMenuMode(CGetSetOptions::m_Theme.IsDarkTheme());
-	ModernUI::ApplyWindowThemeEffects(m_hWnd, CGetSetOptions::m_Theme);
+	const CTheme& theme = CGetSetOptions::m_Theme;
+	ModernUI::ApplyAppDarkMenuMode(theme.IsDarkTheme());
+	ModernUI::ApplyWindowThemeEffects(m_hWnd, theme);
+	ModernUI::ApplyControlTheme(m_lstHeader.m_hWnd, theme.IsDarkTheme());
+	ModernUI::ApplyControlTheme(m_GroupTree.m_hWnd, theme.IsDarkTheme());
 	SetCurrentTransparency();
 	if (::IsWindow(m_search.m_hWnd))
 	{
-		m_search.SetPromptTextColor(CGetSetOptions::m_Theme.SearchBoxPlaceholder(), FALSE);
+		m_search.SetPromptTextColor(theme.SearchBoxPlaceholder(), FALSE);
 	}
 }
 
@@ -8865,7 +8936,7 @@ void CQPasteWnd::ComputeModernLayout(int cx, int cy)
 	{
 		const int hitSize = S(16);
 		const int tlTop = cyHeader - hitSize / 2;
-		const int tlX = S(12);
+		const int tlX = S(14);
 		const int tlStep = S(20);
 		m_rcTrafficClose = CRect(tlX, tlTop, tlX + hitSize, tlTop + hitSize);
 		m_rcTrafficMin = CRect(tlX + tlStep, tlTop, tlX + tlStep + hitSize, tlTop + hitSize);
@@ -8918,22 +8989,23 @@ void CQPasteWnd::ComputeModernLayout(int cx, int cy)
 
 	const int pad = S(theme.WindowPadding());
 	const int searchBoxH = S(34);
-	const int searchStripH = S(44);
 	const int footerH = S(theme.FooterHeight());
 
 	if (theme.SearchBarPosition() == ThemeSearchPosition::Top)
 	{
-		m_rcSearchPill = CRect(pad, headerH + S(4), (std::max)(pad + S(40), cx - pad), headerH + S(4) + searchBoxH);
-		const int listTop = headerH + searchStripH + S(4);
+		const int searchTop = headerH + S(7);
+		m_rcSearchPill = CRect(pad, searchTop, (std::max)(pad + S(40), cx - pad), searchTop + searchBoxH);
+		const int listTop = m_rcSearchPill.bottom + S(6);
 		const int listBottom = (std::max)(listTop, cy - footerH);
 		m_rcModernFooter = CRect(0, listBottom, cx, cy);
 		m_rcListVisible = CRect(0, listTop, cx, listBottom);
 	}
 	else
 	{
-		const int listTop = headerH + S(2);
+		const int searchStripH = searchBoxH + S(12);
+		const int listTop = headerH + S(4);
 		const int listBottom = (std::max)(listTop, cy - searchStripH);
-		m_rcSearchPill = CRect(pad, listBottom + S(4), (std::max)(pad + S(40), cx - pad), (std::max)(listBottom + S(8), cy - S(6)));
+		m_rcSearchPill = CRect(pad, listBottom + S(6), (std::max)(pad + S(40), cx - pad), (std::max)(listBottom + S(10), cy - S(6)));
 		m_rcModernFooter.SetRectEmpty();
 		m_rcListVisible = CRect(0, listTop, cx, listBottom);
 	}
@@ -8951,6 +9023,40 @@ int CQPasteWnd::HitTestHeaderButton(CPoint clientPt) const
 	return 0;
 }
 
+void CQPasteWnd::UpdateHeaderButtonTooltip(int hoveredBtn)
+{
+	switch (hoveredBtn)
+	{
+	case 1:
+		SetToolTipText(_T("Close"));
+		break;
+	case 2:
+		SetToolTipText(m_DittoWindow.m_bMinimized ? _T("Expand Window") : _T("Roll Up Window"));
+		break;
+	case 3:
+		SetToolTipText(CGetSetOptions::m_bShowPersistent ? _T("Unpin (Disable Always on Top)") : _T("Pin on Top (Always on Top)"));
+		break;
+	case 4:
+		SetToolTipText(_T("Switch Theme (Light / Dark / Auto)"));
+		break;
+	case 5:
+		SetToolTipText(_T("Groups"));
+		break;
+	case 6:
+		SetToolTipText(_T("Menu"));
+		break;
+	case 7:
+		SetToolTipText(_T("Back to All Clips"));
+		break;
+	default:
+		if (!m_lastWindowTooltip.IsEmpty())
+		{
+			SetToolTipText(m_lastWindowTooltip);
+		}
+		break;
+	}
+}
+
 HITTEST_RET CQPasteWnd::OnNcHitTest(CPoint point)
 {
 	if (!CGetSetOptions::m_Theme.IsModernStyle())
@@ -8965,22 +9071,34 @@ HITTEST_RET CQPasteWnd::OnNcHitTest(CPoint point)
 		return HTNOWHERE;
 	}
 
-	const int b = m_DittoWindow.m_dpi.Scale(6);
+	const int b = m_DittoWindow.m_dpi.Scale(4);
+	const int corner = m_DittoWindow.m_dpi.Scale(9);
+
+	const bool left = point.x < rcWin.left + b;
+	const bool right = point.x >= rcWin.right - b;
+	const bool top = point.y < rcWin.top + b;
+	const bool bottom = point.y >= rcWin.bottom - b;
+
 	if (!m_DittoWindow.m_bMinimized)
 	{
-		const bool left = point.x < rcWin.left + b;
-		const bool right = point.x >= rcWin.right - b;
-		const bool top = point.y < rcWin.top + b;
-		const bool bottom = point.y >= rcWin.bottom - b;
+		const bool nearLeft = point.x < rcWin.left + corner;
+		const bool nearRight = point.x >= rcWin.right - corner;
+		const bool nearTop = point.y < rcWin.top + corner;
+		const bool nearBottom = point.y >= rcWin.bottom - corner;
 
-		if (top && left) return HTTOPLEFT;
-		if (top && right) return HTTOPRIGHT;
-		if (bottom && left) return HTBOTTOMLEFT;
-		if (bottom && right) return HTBOTTOMRIGHT;
+		if ((top && nearLeft) || (left && nearTop)) return HTTOPLEFT;
+		if ((top && nearRight) || (right && nearTop)) return HTTOPRIGHT;
+		if ((bottom && nearLeft) || (left && nearBottom)) return HTBOTTOMLEFT;
+		if ((bottom && nearRight) || (right && nearBottom)) return HTBOTTOMRIGHT;
 		if (left) return HTLEFT;
 		if (right) return HTRIGHT;
 		if (top) return HTTOP;
 		if (bottom) return HTBOTTOM;
+	}
+	else
+	{
+		if (left) return HTLEFT;
+		if (right) return HTRIGHT;
 	}
 
 	CPoint ptClient(point);
@@ -8997,6 +9115,50 @@ HITTEST_RET CQPasteWnd::OnNcHitTest(CPoint point)
 	}
 
 	return HTCLIENT;
+}
+
+void CQPasteWnd::OnGetMinMaxInfo(MINMAXINFO* lpMMI)
+{
+	CWndEx::OnGetMinMaxInfo(lpMMI);
+
+	if (CGetSetOptions::m_Theme.IsModernStyle() && lpMMI != NULL)
+	{
+		const int minW = m_DittoWindow.m_dpi.Scale(260);
+		const int minH = m_DittoWindow.m_bMinimized
+			? m_DittoWindow.m_dpi.Scale(CGetSetOptions::m_Theme.HeaderHeight())
+			: m_DittoWindow.m_dpi.Scale(220);
+
+		lpMMI->ptMinTrackSize.x = (std::max)(lpMMI->ptMinTrackSize.x, static_cast<LONG>(minW));
+		lpMMI->ptMinTrackSize.y = (std::max)(lpMMI->ptMinTrackSize.y, static_cast<LONG>(minH));
+	}
+}
+
+void CQPasteWnd::OnWinIniChange(LPCTSTR lpszSection)
+{
+	CWndEx::OnWinIniChange(lpszSection);
+
+	if (lpszSection != NULL &&
+		(wcscmp(lpszSection, L"ImmersiveColorSet") == 0 ||
+		 wcscmp(lpszSection, L"WindowsThemeElement") == 0))
+	{
+		CString configuredTheme = CGetSetOptions::GetTheme();
+		if (CTheme::IsAutoThemeName(configuredTheme))
+		{
+			CGetSetOptions::m_Theme.Load(configuredTheme, false, false);
+			RefreshThemeColors();
+		}
+	}
+}
+
+LRESULT CQPasteWnd::OnDwmColorizationColorChanged(WPARAM wParam, LPARAM lParam)
+{
+	CString configuredTheme = CGetSetOptions::GetTheme();
+	if (CTheme::IsAutoThemeName(configuredTheme))
+	{
+		CGetSetOptions::m_Theme.Load(configuredTheme, false, false);
+		RefreshThemeColors();
+	}
+	return 0;
 }
 
 void CQPasteWnd::OnMouseMove(UINT nFlags, CPoint point)
@@ -9026,8 +9188,13 @@ void CQPasteWnd::OnMouseMove(UINT nFlags, CPoint point)
 
 		if (newHover != m_hoveredHeaderBtn || newTrafficGroup != m_hoverTrafficGroup)
 		{
+			const int prevHover = m_hoveredHeaderBtn;
 			m_hoveredHeaderBtn = newHover;
 			m_hoverTrafficGroup = newTrafficGroup;
+			if (prevHover != newHover)
+			{
+				UpdateHeaderButtonTooltip(newHover);
+			}
 			InvalidateRect(&m_rcModernHeader, FALSE);
 		}
 	}
@@ -9042,6 +9209,7 @@ LRESULT CQPasteWnd::OnMouseLeave(WPARAM wParam, LPARAM lParam)
 	{
 		m_hoveredHeaderBtn = 0;
 		m_hoverTrafficGroup = false;
+		UpdateHeaderButtonTooltip(0);
 		if (CGetSetOptions::m_Theme.IsModernStyle() && ::IsWindow(m_hWnd))
 		{
 			InvalidateRect(&m_rcModernHeader, FALSE);
@@ -9124,13 +9292,32 @@ void CQPasteWnd::OnLButtonUp(UINT nFlags, CPoint point)
 	CWndEx::OnLButtonUp(nFlags, point);
 }
 
+void CQPasteWnd::OnCaptureChanged(CWnd* pWnd)
+{
+	if (m_pressedHeaderBtn != 0 && pWnd != this)
+	{
+		m_pressedHeaderBtn = 0;
+		if (CGetSetOptions::m_Theme.IsModernStyle() && ::IsWindow(m_hWnd))
+		{
+			InvalidateRect(&m_rcModernHeader, FALSE);
+		}
+	}
+
+	CWndEx::OnCaptureChanged(pWnd);
+}
+
 void CQPasteWnd::PopulateThemesSubMenu(CMenu& themeMenu)
 {
 	m_quickThemeNames.clear();
 
 	const CString activeThemeSetting = CGetSetOptions::GetTheme();
-	const UINT autoFlags = MF_STRING | (activeThemeSetting.IsEmpty() ? MF_CHECKED : MF_UNCHECKED);
-	themeMenu.AppendMenu(autoFlags, ID_QUICK_THEME_AUTO, _T("Follow Windows (macOS Auto)"));
+	const bool isAutoMacOS = activeThemeSetting.IsEmpty() || (activeThemeSetting.CompareNoCase(_T("macOS (Auto)")) == 0);
+	const bool isAutoGlass = (activeThemeSetting.CompareNoCase(_T("macOS Glass (Auto)")) == 0);
+	const bool isAutoWin11 = (activeThemeSetting.CompareNoCase(_T("Win11 Fluent (Auto)")) == 0);
+
+	themeMenu.AppendMenu(MF_STRING | (isAutoMacOS ? MF_CHECKED : MF_UNCHECKED), ID_QUICK_THEME_AUTO_MACOS, _T("macOS (Auto Light/Dark)"));
+	themeMenu.AppendMenu(MF_STRING | (isAutoGlass ? MF_CHECKED : MF_UNCHECKED), ID_QUICK_THEME_AUTO_GLASS, _T("macOS Glass (Auto Light/Dark)"));
+	themeMenu.AppendMenu(MF_STRING | (isAutoWin11 ? MF_CHECKED : MF_UNCHECKED), ID_QUICK_THEME_AUTO_WIN11, _T("Win11 Fluent (Auto Light/Dark)"));
 	themeMenu.AppendMenu(MF_SEPARATOR);
 
 	std::vector<CString> modernThemes;
@@ -9166,7 +9353,7 @@ void CQPasteWnd::PopulateThemesSubMenu(CMenu& themeMenu)
 	std::sort(modernThemes.begin(), modernThemes.end(), cmpNoCase);
 	std::sort(classicThemes.begin(), classicThemes.end(), cmpNoCase);
 
-	const size_t maxThemes = static_cast<size_t>(ID_QUICK_THEME_AUTO - ID_QUICK_THEME_START);
+	const size_t maxThemes = static_cast<size_t>(ID_QUICK_THEME_AUTO_MACOS - ID_QUICK_THEME_START);
 	for (const auto& name : modernThemes)
 	{
 		if (m_quickThemeNames.size() >= maxThemes) break;
@@ -9209,15 +9396,24 @@ void CQPasteWnd::ShowQuickThemeMenu(CPoint screenPt)
 
 	m_hoveredHeaderBtn = 0;
 	m_hoverTrafficGroup = false;
+	UpdateHeaderButtonTooltip(0);
 	InvalidateRect(&m_rcModernHeader, FALSE);
 }
 
 void CQPasteWnd::OnQuickSelectTheme(UINT nID)
 {
 	CString chosenTheme;
-	if (nID == ID_QUICK_THEME_AUTO)
+	if (nID == ID_QUICK_THEME_AUTO_MACOS)
 	{
 		chosenTheme = _T("");
+	}
+	else if (nID == ID_QUICK_THEME_AUTO_GLASS)
+	{
+		chosenTheme = _T("macOS Glass (Auto)");
+	}
+	else if (nID == ID_QUICK_THEME_AUTO_WIN11)
+	{
+		chosenTheme = _T("Win11 Fluent (Auto)");
 	}
 	else if (nID == ID_QUICK_THEME_CLASSIC)
 	{
@@ -9256,7 +9452,7 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 
 	const CTheme& theme = CGetSetOptions::m_Theme;
 	const float scale = (std::max)(1.0f, static_cast<float>(m_DittoWindow.m_dpi.GetDPI()) / 96.0f);
-	const bool onGlass = theme.HasGlassBackdrop();
+	const bool onGlass = ModernUI::IsGlassBackdropActive(theme);
 	const CString fontName = theme.FontFamily();
 
 	ModernDIBBuffer buf(pDC->m_hDC, cx, cy);
@@ -9274,6 +9470,47 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 		buf.ClearPremultiplied(ModernUI::ToGdipColor(theme.MainWindowBG(), 255));
 	}
 
+	// Prepare header & footer text strings up front so ClearType pass can draw them crisply on solid themes
+	CString headerTitle = _T("Ditto");
+	if (m_bShowStarredClips)
+	{
+		headerTitle = _T("Starred Clips");
+	}
+	else if (theApp.m_GroupID > 0 && !theApp.m_GroupText.IsEmpty())
+	{
+		headerTitle = theApp.m_GroupText;
+	}
+
+	CString badgeText;
+	Gdiplus::Color badgeColor(255, 0, 122, 255);
+	if (!theApp.IsClipboardViewerConnected())
+	{
+		badgeText = _T("Paused");
+		badgeColor = Gdiplus::Color(255, 255, 149, 0);
+	}
+	else if (CGetSetOptions::m_bShowPersistent)
+	{
+		badgeText = _T("Pinned");
+		badgeColor = ModernUI::ToGdipColor(theme.AccentColor(), 255);
+	}
+
+	const float titlePx = 13.5f * scale;
+	const int titlePxInt = (std::max)(10, static_cast<int>(titlePx + 0.5f));
+	const float badgePx = 10.0f * scale;
+	const float ftrPx = 11.5f * scale;
+	const int ftrPxInt = (std::max)(9, static_cast<int>(ftrPx + 0.5f));
+
+	CRect rcTitleClearType(0, 0, 0, 0);
+	CRect rcFooterLeftClearType(0, 0, 0, 0);
+	CRect rcFooterRightClearType(0, 0, 0, 0);
+	CString leftFooter;
+	CString rightHint = _T("Enter Paste  \x00B7  F3 Preview");
+	bool showEmptyState = false;
+	CRect rcEmptyTitleClearType(0, 0, 0, 0);
+	CRect rcEmptySubClearType(0, 0, 0, 0);
+	CString emptyTitle;
+	CString emptySub;
+
 	{
 		ModernGraphicsScope gs(buf);
 		if (!gs.IsValid())
@@ -9283,18 +9520,18 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 
 		Gdiplus::Graphics& g = gs.G();
 
-		// 1. Header bar backdrop + hairline divider
+		// 1. Header bar backdrop + subtle hairline divider
 		{
-			const BYTE headerAlpha = onGlass ? 105 : 255;
+			const BYTE headerAlpha = onGlass ? 90 : 255;
 			Gdiplus::SolidBrush hdrBrush(ModernUI::ToGdipColor(theme.HeaderBG(), headerAlpha));
 			g.FillRectangle(&hdrBrush, m_rcModernHeader.left, m_rcModernHeader.top, m_rcModernHeader.Width(), m_rcModernHeader.Height());
 
 			Gdiplus::Pen topEdgePen(theme.IsDarkTheme()
-				? Gdiplus::Color(28, 255, 255, 255)
-				: Gdiplus::Color(115, 255, 255, 255), 1.0f);
+				? Gdiplus::Color(24, 255, 255, 255)
+				: Gdiplus::Color(110, 255, 255, 255), 1.0f);
 			g.DrawLine(&topEdgePen, 0.0f, 0.5f, static_cast<float>(cx), 0.5f);
 
-			Gdiplus::Pen divPen(ModernUI::ToGdipColor(theme.HeaderDividerColor(), onGlass ? 90 : 255), 1.0f);
+			Gdiplus::Pen divPen(ModernUI::ToGdipColor(theme.HeaderDividerColor(), onGlass ? 75 : 220), 1.0f);
 			const float yDiv = static_cast<float>(m_rcModernHeader.bottom) - 0.5f;
 			g.DrawLine(&divPen, 0.0f, yDiv, static_cast<float>(cx), yDiv);
 		}
@@ -9313,8 +9550,8 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 			if (hovered || pressed)
 			{
 				Gdiplus::Color bg = isCloseDanger
-					? Gdiplus::Color(pressed ? 255 : 240, 196, 43, 28)
-					: ModernUI::ToGdipColor(theme.IconHoverBG(), onGlass ? (pressed ? 230 : 185) : 255);
+					? Gdiplus::Color(pressed ? 255 : 235, 196, 43, 28)
+					: ModernUI::ToGdipColor(theme.IconHoverBG(), onGlass ? (pressed ? 220 : 170) : 255);
 				ModernUI::FillRoundedRect(g, r, 6.0f * scale, bg);
 			}
 			else if (isActiveAccent)
@@ -9342,35 +9579,10 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 		};
 
 		// 2. Title & status pill
-		CString headerTitle = _T("Ditto");
-		if (m_bShowStarredClips)
-		{
-			headerTitle = _T("Starred Clips");
-		}
-		else if (theApp.m_GroupID > 0 && !theApp.m_GroupText.IsEmpty())
-		{
-			headerTitle = theApp.m_GroupText;
-		}
-
-		CString badgeText;
-		Gdiplus::Color badgeColor(255, 0, 122, 255);
-		if (!theApp.IsClipboardViewerConnected())
-		{
-			badgeText = _T("Paused");
-			badgeColor = Gdiplus::Color(255, 255, 149, 0);
-		}
-		else if (CGetSetOptions::m_bShowPersistent)
-		{
-			badgeText = _T("Pinned");
-			badgeColor = ModernUI::ToGdipColor(theme.AccentColor(), 255);
-		}
-
-		const float titlePx = 13.0f * scale;
-		const float badgePx = 10.0f * scale;
-		const float titleW = ModernUI::MeasureGdipTextWidth(g, headerTitle, fontName, titlePx, true);
+		const float titleW = ModernUI::MeasureGdipTextWidth(g, headerTitle, fontName, titlePx, true) + 6.0f * scale;
 		const float badgeW = badgeText.IsEmpty()
 			? 0.0f
-			: (ModernUI::MeasureGdipTextWidth(g, badgeText, fontName, badgePx, true) + 14.0f * scale);
+			: (ModernUI::MeasureGdipTextWidth(g, badgeText, fontName, badgePx, true) + 16.0f * scale);
 
 		if (theme.WindowStyle() == ThemeWindowStyle::MacOS)
 		{
@@ -9391,33 +9603,47 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 			DrawIconButton(m_rcHeaderGroupBtn, ModernIcon::Groups, 5, theApp.m_GroupID > 0, false);
 			DrawIconButton(m_rcHeaderMenuBtn, ModernIcon::Menu, 6, false, false);
 
-			const float leftBound = static_cast<float>(m_rcHeaderBackBtn.IsRectEmpty() ? m_rcTrafficPin.right : m_rcHeaderBackBtn.right) + 8.0f * scale;
-			const float rightBound = static_cast<float>(m_rcHeaderThemeBtn.left) - 8.0f * scale;
-			const float availW = (std::max)(20.0f, rightBound - leftBound);
-			const float totalClusterW = (std::min)(availW, titleW + (badgeText.IsEmpty() ? 0.0f : (badgeW + 6.0f * scale)));
-			const float clusterStart = (std::max)(leftBound, (cx - totalClusterW) * 0.5f);
-			const float actualTitleW = (std::max)(10.0f, totalClusterW - (badgeText.IsEmpty() ? 0.0f : (badgeW + 6.0f * scale)));
+			const float leftBound = static_cast<float>(m_rcHeaderBackBtn.IsRectEmpty() ? m_rcTrafficPin.right : m_rcHeaderBackBtn.right) + 10.0f * scale;
+			const float rightBound = static_cast<float>(m_rcHeaderThemeBtn.left) - 10.0f * scale;
+			const float availW = (std::max)(24.0f, rightBound - leftBound);
+			const float badgeGap = badgeText.IsEmpty() ? 0.0f : (6.0f * scale);
+			const bool fitBadge = (!badgeText.IsEmpty() && (availW >= badgeW + badgeGap + 24.0f * scale));
+			const float maxTitleW = fitBadge ? (availW - badgeW - badgeGap) : availW;
+			const float actualTitleW = (std::min)(titleW, maxTitleW);
+			const float totalClusterW = actualTitleW + (fitBadge ? (badgeGap + badgeW) : 0.0f);
+			const float clusterStart = (std::max)(leftBound, (std::min)(rightBound - totalClusterW, (static_cast<float>(cx) - totalClusterW) * 0.5f));
 
 			Gdiplus::RectF rcTitle(clusterStart, 0.0f, actualTitleW, static_cast<float>(m_rcModernHeader.Height()));
-			ModernUI::DrawGdipText(
-				g,
-				headerTitle,
-				rcTitle,
-				fontName,
-				titlePx,
-				true,
-				ModernUI::ToGdipColor(theme.HeaderTextColor(), 255),
-				Gdiplus::StringAlignmentNear,
-				Gdiplus::StringAlignmentCenter,
-				true,
-				true,
-				onGlass);
-
-			if (!badgeText.IsEmpty() && totalClusterW > actualTitleW + badgeW)
+			if (onGlass)
 			{
-				const float bx = rcTitle.GetRight() + 6.0f * scale;
-				const float bh = 16.0f * scale;
-				const float by = (m_rcModernHeader.Height() - bh) * 0.5f;
+				ModernUI::DrawGdipText(
+					g,
+					headerTitle,
+					rcTitle,
+					fontName,
+					titlePx,
+					true,
+					ModernUI::ToGdipColor(theme.HeaderTextColor(), 255),
+					Gdiplus::StringAlignmentNear,
+					Gdiplus::StringAlignmentCenter,
+					true,
+					true,
+					true);
+			}
+			else
+			{
+				rcTitleClearType = CRect(
+					static_cast<int>(rcTitle.X),
+					0,
+					static_cast<int>(rcTitle.GetRight() + 1.0f),
+					m_rcModernHeader.Height());
+			}
+
+			if (fitBadge)
+			{
+				const float bx = rcTitle.GetRight() + badgeGap;
+				const float bh = 17.0f * scale;
+				const float by = (static_cast<float>(m_rcModernHeader.Height()) - bh) * 0.5f;
 				Gdiplus::RectF rcBadge(bx, by, badgeW, bh);
 				ModernUI::FillRoundedRect(g, rcBadge, bh * 0.5f, Gdiplus::Color(42, badgeColor.GetR(), badgeColor.GetG(), badgeColor.GetB()));
 				ModernUI::StrokeRoundedRect(g, rcBadge, bh * 0.5f, Gdiplus::Color(115, badgeColor.GetR(), badgeColor.GetG(), badgeColor.GetB()), 1.0f);
@@ -9433,39 +9659,53 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 			DrawIconButton(m_rcHeaderMenuBtn, ModernIcon::Menu, 6, false, false);
 			DrawIconButton(m_rcTrafficClose, ModernIcon::Close, 1, false, true);
 
-			float leftX = m_rcHeaderBackBtn.IsRectEmpty() ? (12.0f * scale) : (m_rcHeaderBackBtn.right + 6.0f * scale);
+			float leftX = m_rcHeaderBackBtn.IsRectEmpty() ? (13.0f * scale) : (static_cast<float>(m_rcHeaderBackBtn.right) + 6.0f * scale);
 			if (m_rcHeaderBackBtn.IsRectEmpty())
 			{
 				const float dotSz = 7.0f * scale;
 				Gdiplus::SolidBrush dotBrush(ModernUI::ToGdipColor(theme.AccentColor(), 255));
-				g.FillEllipse(&dotBrush, leftX, (m_rcModernHeader.Height() - dotSz) * 0.5f, dotSz, dotSz);
+				g.FillEllipse(&dotBrush, leftX, (static_cast<float>(m_rcModernHeader.Height()) - dotSz) * 0.5f, dotSz, dotSz);
 				leftX += dotSz + 8.0f * scale;
 			}
 
-			const float rightBound = static_cast<float>(m_rcHeaderThemeBtn.left) - 8.0f * scale;
-			const float maxTitleW = (std::max)(20.0f, rightBound - leftX - (badgeText.IsEmpty() ? 0.0f : (badgeW + 8.0f * scale)));
-			const float actualTitleW = (std::min)(titleW + 2.0f * scale, maxTitleW);
+			const float rightBound = static_cast<float>(m_rcHeaderThemeBtn.left) - 10.0f * scale;
+			const float availW = (std::max)(24.0f, rightBound - leftX);
+			const float badgeGap = badgeText.IsEmpty() ? 0.0f : (8.0f * scale);
+			const bool fitBadge = (!badgeText.IsEmpty() && (availW >= badgeW + badgeGap + 24.0f * scale));
+			const float maxTitleW = fitBadge ? (availW - badgeW - badgeGap) : availW;
+			const float actualTitleW = fitBadge ? (std::min)(titleW, maxTitleW) : maxTitleW;
 
 			Gdiplus::RectF rcTitle(leftX, 0.0f, actualTitleW, static_cast<float>(m_rcModernHeader.Height()));
-			ModernUI::DrawGdipText(
-				g,
-				headerTitle,
-				rcTitle,
-				fontName,
-				titlePx,
-				true,
-				ModernUI::ToGdipColor(theme.HeaderTextColor(), 255),
-				Gdiplus::StringAlignmentNear,
-				Gdiplus::StringAlignmentCenter,
-				true,
-				true,
-				onGlass);
-
-			if (!badgeText.IsEmpty() && leftX + actualTitleW + 6.0f * scale + badgeW <= rightBound)
+			if (onGlass)
 			{
-				const float bx = leftX + actualTitleW + 6.0f * scale;
-				const float bh = 16.0f * scale;
-				const float by = (m_rcModernHeader.Height() - bh) * 0.5f;
+				ModernUI::DrawGdipText(
+					g,
+					headerTitle,
+					rcTitle,
+					fontName,
+					titlePx,
+					true,
+					ModernUI::ToGdipColor(theme.HeaderTextColor(), 255),
+					Gdiplus::StringAlignmentNear,
+					Gdiplus::StringAlignmentCenter,
+					true,
+					true,
+					true);
+			}
+			else
+			{
+				rcTitleClearType = CRect(
+					static_cast<int>(rcTitle.X),
+					0,
+					static_cast<int>(rcTitle.GetRight() + 1.0f),
+					m_rcModernHeader.Height());
+			}
+
+			if (fitBadge)
+			{
+				const float bx = leftX + (std::min)(titleW, maxTitleW) + badgeGap;
+				const float bh = 17.0f * scale;
+				const float by = (static_cast<float>(m_rcModernHeader.Height()) - bh) * 0.5f;
 				Gdiplus::RectF rcBadge(bx, by, badgeW, bh);
 				ModernUI::FillRoundedRect(g, rcBadge, bh * 0.5f, Gdiplus::Color(42, badgeColor.GetR(), badgeColor.GetG(), badgeColor.GetB()));
 				ModernUI::StrokeRoundedRect(g, rcBadge, bh * 0.5f, Gdiplus::Color(115, badgeColor.GetR(), badgeColor.GetG(), badgeColor.GetB()), 1.0f);
@@ -9489,7 +9729,7 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 
 				const float searchIconSz = 14.0f * scale;
 				Gdiplus::RectF rcMag(
-					pillRect.X + 10.0f * scale,
+					pillRect.X + 11.0f * scale,
 					pillRect.Y + (pillRect.Height - searchIconSz) * 0.5f,
 					searchIconSz,
 					searchIconSz);
@@ -9501,20 +9741,13 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 					1.5f * scale);
 			}
 
-			// Subtle divider above list when search bar is at top
-			if (theme.SearchBarPosition() == ThemeSearchPosition::Top && m_rcListVisible.top > m_rcModernHeader.bottom)
-			{
-				Gdiplus::Pen listDivPen(ModernUI::ToGdipColor(theme.HeaderDividerColor(), onGlass ? 75 : 220), 1.0f);
-				const float yListDiv = static_cast<float>(m_rcListVisible.top) - 0.5f;
-				g.DrawLine(&listDivPen, static_cast<float>(m_DittoWindow.m_dpi.Scale(theme.WindowPadding())), yListDiv, static_cast<float>(cx - m_DittoWindow.m_dpi.Scale(theme.WindowPadding())), yListDiv);
-			}
-
 			// 4. Empty search / starred state
 			if (m_noSearchResults && (m_strSearch != _T("") || m_bShowStarredClips) && m_rcListVisible.Height() > m_DittoWindow.m_dpi.Scale(40))
 			{
-				const float centerY = m_rcListVisible.top + m_rcListVisible.Height() * 0.42f;
+				showEmptyState = true;
+				const float centerY = static_cast<float>(m_rcListVisible.top) + static_cast<float>(m_rcListVisible.Height()) * 0.42f;
 				const float emptyIconSz = 28.0f * scale;
-				Gdiplus::RectF rcEmptyIcon((cx - emptyIconSz) * 0.5f, centerY - 34.0f * scale, emptyIconSz, emptyIconSz);
+				Gdiplus::RectF rcEmptyIcon((static_cast<float>(cx) - emptyIconSz) * 0.5f, centerY - 36.0f * scale, emptyIconSz, emptyIconSz);
 				ModernUI::DrawVectorIcon(
 					g,
 					m_bShowStarredClips ? ModernIcon::Star : ModernIcon::Search,
@@ -9522,35 +9755,42 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 					ModernUI::ToGdipColor(theme.FooterTextColor(), 190),
 					1.75f * scale);
 
-				CString emptyTitle = m_bShowStarredClips ? _T("No starred clips yet") : _T("No matching clips");
-				CString emptySub = m_bShowStarredClips
+				emptyTitle = m_bShowStarredClips ? _T("No starred clips yet") : _T("No matching clips");
+				emptySub = m_bShowStarredClips
 					? _T("Right-click a clip and mark it Never Auto Delete to star it.")
 					: _T("Try a different search term or press Esc to clear.");
 
-				Gdiplus::RectF rcEmptyTitle(16.0f * scale, centerY, cx - 32.0f * scale, 22.0f * scale);
-				ModernUI::DrawGdipText(g, emptyTitle, rcEmptyTitle, fontName, 13.5f * scale, true, ModernUI::ToGdipColor(theme.HeaderTextColor(), 230), Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true, true, onGlass);
+				Gdiplus::RectF rcEmptyTitle(16.0f * scale, centerY, static_cast<float>(cx) - 32.0f * scale, 22.0f * scale);
+				Gdiplus::RectF rcEmptySub(16.0f * scale, centerY + 24.0f * scale, static_cast<float>(cx) - 32.0f * scale, 20.0f * scale);
 
-				Gdiplus::RectF rcEmptySub(16.0f * scale, centerY + 22.0f * scale, cx - 32.0f * scale, 20.0f * scale);
-				ModernUI::DrawGdipText(g, emptySub, rcEmptySub, fontName, 11.5f * scale, false, ModernUI::ToGdipColor(theme.FooterTextColor(), 220), Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true, true, onGlass);
+				if (onGlass)
+				{
+					ModernUI::DrawGdipText(g, emptyTitle, rcEmptyTitle, fontName, 13.5f * scale, true, ModernUI::ToGdipColor(theme.HeaderTextColor(), 235), Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true, true, true);
+					ModernUI::DrawGdipText(g, emptySub, rcEmptySub, fontName, 11.5f * scale, false, ModernUI::ToGdipColor(theme.FooterTextColor(), 220), Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true, true, true);
+				}
+				else
+				{
+					rcEmptyTitleClearType = CRect(static_cast<int>(rcEmptyTitle.X), static_cast<int>(rcEmptyTitle.Y), static_cast<int>(rcEmptyTitle.GetRight()), static_cast<int>(rcEmptyTitle.GetBottom()));
+					rcEmptySubClearType = CRect(static_cast<int>(rcEmptySub.X), static_cast<int>(rcEmptySub.Y), static_cast<int>(rcEmptySub.GetRight()), static_cast<int>(rcEmptySub.GetBottom()));
+				}
 			}
 
 			// 5. Modern Footer Bar
 			if (!m_rcModernFooter.IsRectEmpty())
 			{
-				const BYTE footerAlpha = onGlass ? 105 : 255;
+				const BYTE footerAlpha = onGlass ? 90 : 255;
 				Gdiplus::SolidBrush ftrBrush(ModernUI::ToGdipColor(theme.FooterBG(), footerAlpha));
 				g.FillRectangle(&ftrBrush, m_rcModernFooter.left, m_rcModernFooter.top, m_rcModernFooter.Width(), m_rcModernFooter.Height());
 
-				Gdiplus::Pen ftrDiv(ModernUI::ToGdipColor(theme.HeaderDividerColor(), onGlass ? 80 : 255), 1.0f);
+				Gdiplus::Pen ftrDiv(ModernUI::ToGdipColor(theme.HeaderDividerColor(), onGlass ? 75 : 220), 1.0f);
 				const float yFtr = static_cast<float>(m_rcModernFooter.top) + 0.5f;
 				g.DrawLine(&ftrDiv, 0.0f, yFtr, static_cast<float>(cx), yFtr);
 
 				const int totalClips = m_lstHeader.GetItemCount();
 				const UINT selCount = m_lstHeader.GetSelectedCount();
-				CString leftFooter;
 				if (selCount > 1)
 				{
-					leftFooter.Format(_T("%u selected  ·  %d clips"), selCount, totalClips);
+					leftFooter.Format(_T("%u selected  \x00B7  %d clips"), selCount, totalClips);
 				}
 				else if (totalClips == 1)
 				{
@@ -9561,20 +9801,68 @@ void CQPasteWnd::PaintModernChrome(CDC* pDC)
 					leftFooter.Format(_T("%d clips"), totalClips);
 				}
 
-				const float padF = static_cast<float>(m_DittoWindow.m_dpi.Scale(theme.WindowPadding()));
-				const float ftrPx = 11.0f * scale;
-				const Gdiplus::Color ftrTextColor = ModernUI::ToGdipColor(theme.FooterTextColor(), 240);
+				const int padI = m_DittoWindow.m_dpi.Scale(theme.WindowPadding());
+				const float padF = static_cast<float>(padI);
+				const Gdiplus::Color ftrTextColor = ModernUI::ToGdipColor(theme.FooterTextColor(), 245);
 
-				Gdiplus::RectF rcFtrLeft(padF, static_cast<float>(m_rcModernFooter.top), cx * 0.52f, static_cast<float>(m_rcModernFooter.Height()));
-				ModernUI::DrawGdipText(g, leftFooter, rcFtrLeft, fontName, ftrPx, false, ftrTextColor, Gdiplus::StringAlignmentNear, Gdiplus::StringAlignmentCenter, true, true, onGlass);
-
-				if (cx >= m_DittoWindow.m_dpi.Scale(280))
+				if (onGlass)
 				{
-					CString rightHint = _T("Enter Paste  ·  F3 Preview");
-					Gdiplus::RectF rcFtrRight(cx * 0.45f, static_cast<float>(m_rcModernFooter.top), cx * 0.55f - padF, static_cast<float>(m_rcModernFooter.Height()));
-					ModernUI::DrawGdipText(g, rightHint, rcFtrRight, fontName, ftrPx, false, ftrTextColor, Gdiplus::StringAlignmentFar, Gdiplus::StringAlignmentCenter, true, true, onGlass);
+					Gdiplus::RectF rcFtrLeft(padF, static_cast<float>(m_rcModernFooter.top), static_cast<float>(cx) * 0.52f, static_cast<float>(m_rcModernFooter.Height()));
+					ModernUI::DrawGdipText(g, leftFooter, rcFtrLeft, fontName, ftrPx, false, ftrTextColor, Gdiplus::StringAlignmentNear, Gdiplus::StringAlignmentCenter, true, true, true);
+
+					if (cx >= m_DittoWindow.m_dpi.Scale(280))
+					{
+						Gdiplus::RectF rcFtrRight(static_cast<float>(cx) * 0.45f, static_cast<float>(m_rcModernFooter.top), static_cast<float>(cx) * 0.55f - padF, static_cast<float>(m_rcModernFooter.Height()));
+						ModernUI::DrawGdipText(g, rightHint, rcFtrRight, fontName, ftrPx, false, ftrTextColor, Gdiplus::StringAlignmentFar, Gdiplus::StringAlignmentCenter, true, true, true);
+					}
+				}
+				else
+				{
+					rcFooterLeftClearType = CRect(padI, m_rcModernFooter.top, static_cast<int>(cx * 0.52f), m_rcModernFooter.bottom);
+					if (cx >= m_DittoWindow.m_dpi.Scale(280))
+					{
+						rcFooterRightClearType = CRect(static_cast<int>(cx * 0.45f), m_rcModernFooter.top, cx - padI, m_rcModernFooter.bottom);
+					}
 				}
 			}
+		}
+	}
+
+	// ClearType pass on solid themes for razor-sharp native typography
+	if (!onGlass)
+	{
+		if (!rcTitleClearType.IsRectEmpty())
+		{
+			ModernUI::DrawClearTypeText(
+				buf,
+				headerTitle,
+				rcTitleClearType,
+				fontName,
+				titlePxInt,
+				true,
+				theme.HeaderTextColor(),
+				DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+		}
+
+		if (showEmptyState)
+		{
+			if (!rcEmptyTitleClearType.IsRectEmpty())
+			{
+				ModernUI::DrawClearTypeText(buf, emptyTitle, rcEmptyTitleClearType, fontName, (std::max)(11, static_cast<int>(13.5f * scale + 0.5f)), true, theme.HeaderTextColor(), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+			}
+			if (!rcEmptySubClearType.IsRectEmpty())
+			{
+				ModernUI::DrawClearTypeText(buf, emptySub, rcEmptySubClearType, fontName, ftrPxInt, false, theme.FooterTextColor(), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+			}
+		}
+
+		if (!rcFooterLeftClearType.IsRectEmpty() && !leftFooter.IsEmpty())
+		{
+			ModernUI::DrawClearTypeText(buf, leftFooter, rcFooterLeftClearType, fontName, ftrPxInt, false, theme.FooterTextColor(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+		}
+		if (!rcFooterRightClearType.IsRectEmpty())
+		{
+			ModernUI::DrawClearTypeText(buf, rightHint, rcFooterRightClearType, fontName, ftrPxInt, false, theme.FooterTextColor(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 		}
 	}
 

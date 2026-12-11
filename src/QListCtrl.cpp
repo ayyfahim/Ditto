@@ -276,6 +276,8 @@ BEGIN_MESSAGE_MAP(CQListCtrl, CListCtrl)
 	ON_NOTIFY_EX_RANGE(TTN_NEEDTEXTA, 0, 0xFFFF, OnToolTipText)
 	ON_WM_KILLFOCUS()
 	ON_WM_MEASUREITEM_REFLECT()
+	ON_WM_SIZE()
+	ON_WM_MOUSEWHEEL()
 	ON_WM_MOUSEHWHEEL()
 END_MESSAGE_MAP()
 
@@ -428,10 +430,15 @@ void CQListCtrl::MeasureItem(LPMEASUREITEMSTRUCT lpMeasureItemStruct)
 		if (theme.IsModernStyle())
 		{
 			int pad = m_windowDpi->Scale(theme.ItemPaddingY() * 2 + theme.ItemGap());
-			int h = ((tm.tmHeight + tm.tmExternalLeading) * m_linesPerRow) + pad;
-			if (m_linesPerRow == 1)
+			int lineH = tm.tmHeight + tm.tmExternalLeading;
+			int h = (lineH * m_linesPerRow) + pad;
+			if (m_linesPerRow <= 1)
 			{
-				h = (std::max)(h, m_windowDpi->Scale(34));
+				h = (std::max)(h, m_windowDpi->Scale(38));
+			}
+			else if (m_linesPerRow == 2)
+			{
+				h = (std::max)(h, m_windowDpi->Scale(54));
 			}
 			lpMeasureItemStruct->itemHeight = h;
 		}
@@ -483,19 +490,25 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 		{
 			const CTheme& theme = CGetSetOptions::m_Theme;
 			const float scale = (std::max)(1.0f, static_cast<float>(m_windowDpi->GetDPI()) / 96.0f);
-			const bool onGlass = theme.HasGlassBackdrop();
+			const bool onGlass = ModernUI::IsGlassBackdropActive(theme);
 			const bool isSelected = (rItem.state & LVIS_SELECTED) != 0;
 			const bool isHovered = (nItem == m_hoveredItem);
 
-			int visibleW = rcItem.Width();
+			CRect rcListClient;
+			GetClientRect(&rcListClient);
+			int visibleW = rcListClient.Width();
 			if (CWnd* pParent = GetParent())
 			{
 				CRect rcParent;
 				pParent->GetClientRect(&rcParent);
 				if (rcParent.Width() > 0)
 				{
-					visibleW = rcParent.Width();
+					visibleW = (visibleW > 0) ? (std::min)(visibleW, rcParent.Width()) : rcParent.Width();
 				}
+			}
+			if (visibleW <= 0)
+			{
+				visibleW = rcItem.Width();
 			}
 
 			const int itemH = rcItem.Height();
@@ -530,11 +543,21 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 					buf.ClearPremultiplied(ModernUI::ToGdipColor(theme.MainWindowBG(), 255));
 				}
 
-				const int padX = m_windowDpi->Scale(theme.WindowPadding());
+				const int padLeft = m_windowDpi->Scale(theme.WindowPadding());
+				const int padRight = CGetSetOptions::m_useModernScrollBar
+					? m_windowDpi->Scale(13)
+					: padLeft;
 				const int gapY = (std::max)(1, m_windowDpi->Scale(theme.ItemGap()) / 2);
-				CRect rcCard(padX, gapY, (std::max)(padX + 10, visibleW - padX), (std::max)(gapY + 10, itemH - gapY));
+				CRect rcCard(
+					padLeft,
+					gapY,
+					(std::max)(padLeft + 10, visibleW - padRight),
+					(std::max)(gapY + 10, itemH - gapY));
 
 				COLORREF textColorRef = theme.ListBoxOddRowsText();
+				const bool activeMacSelection = (isSelected && bListHasFocus && theme.WindowStyle() == ThemeWindowStyle::MacOS);
+				const bool isOpaqueCard = !onGlass || activeMacSelection;
+
 				{
 					ModernGraphicsScope gs(buf);
 					if (gs.IsValid())
@@ -547,13 +570,21 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 						{
 							if (bListHasFocus)
 							{
-								const BYTE cardAlpha = onGlass ? 236 : 255;
+								const BYTE cardAlpha = (onGlass && theme.WindowStyle() == ThemeWindowStyle::Win11) ? 238 : 255;
 								ModernUI::FillRoundedRect(g, cardF, cardRadius, ModernUI::ToGdipColor(theme.ListBoxSelectedBG(), cardAlpha));
 								textColorRef = theme.ListBoxSelectedText();
+
+								if (theme.WindowStyle() == ThemeWindowStyle::Win11)
+								{
+									const Gdiplus::Color borderCol = theme.IsDarkTheme()
+										? Gdiplus::Color(24, 255, 255, 255)
+										: Gdiplus::Color(18, 0, 0, 0);
+									ModernUI::StrokeRoundedRect(g, cardF, cardRadius, borderCol, 1.0f);
+								}
 							}
 							else
 							{
-								const BYTE cardAlpha = onGlass ? 210 : 255;
+								const BYTE cardAlpha = onGlass ? 205 : 255;
 								ModernUI::FillRoundedRect(g, cardF, cardRadius, ModernUI::ToGdipColor(theme.ListBoxSelectedNoFocusBG(), cardAlpha));
 								textColorRef = theme.ListBoxSelectedNoFocusText();
 							}
@@ -561,8 +592,8 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 							if (theme.SelectionAccentBar())
 							{
 								const float barW = 3.0f * scale;
-								const float barH = (std::max)(12.0f * scale, cardF.Height - 12.0f * scale);
-								Gdiplus::RectF rcBar(cardF.X + 2.0f * scale, cardF.Y + (cardF.Height - barH) * 0.5f, barW, barH);
+								const float barH = (std::min)(cardF.Height - 12.0f * scale, (std::max)(16.0f * scale, cardF.Height * 0.56f));
+								Gdiplus::RectF rcBar(cardF.X + 3.0f * scale, cardF.Y + (cardF.Height - barH) * 0.5f, barW, barH);
 								ModernUI::FillRoundedRect(g, rcBar, barW * 0.5f, ModernUI::ToGdipColor(theme.AccentColor(), 255));
 							}
 						}
@@ -580,20 +611,20 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 								textColorRef = theme.ListBoxEvenRowsText();
 							}
 
-							// Subtle hairline divider (skip directly above a selected item)
-							bool nextSelected = false;
+							bool nextActive = false;
 							if (nItem + 1 < GetItemCount())
 							{
-								nextSelected = (GetItemState(nItem + 1, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+								nextActive = ((GetItemState(nItem + 1, LVIS_SELECTED) & LVIS_SELECTED) != 0) || (nItem + 1 == m_hoveredItem);
 							}
-							if (!nextSelected)
+							if (!nextActive && nItem + 1 < GetItemCount())
 							{
-								Gdiplus::Pen divPen(ModernUI::ToGdipColor(theme.ItemDividerColor(), onGlass ? 45 : 255), 1.0f);
+								Gdiplus::Pen divPen(ModernUI::ToGdipColor(theme.ItemDividerColor(), onGlass ? 42 : 210), 1.0f);
 								const float yDiv = static_cast<float>(itemH) - 0.5f;
-								const float inset = static_cast<float>(padX + m_windowDpi->Scale(10));
-								if (visibleW - inset > inset)
+								const float x1 = static_cast<float>(rcCard.left + m_windowDpi->Scale(10));
+								const float x2 = static_cast<float>(rcCard.right - m_windowDpi->Scale(10));
+								if (x2 > x1)
 								{
-									g.DrawLine(&divPen, inset, yDiv, static_cast<float>(visibleW) - inset, yDiv);
+									g.DrawLine(&divPen, x1, yDiv, x2, yDiv);
 								}
 							}
 						}
@@ -602,20 +633,22 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 
 				const int innerPadX = m_windowDpi->Scale(theme.ItemPaddingX());
 				const int innerPadY = m_windowDpi->Scale(theme.ItemPaddingY());
-				int contentLeft = rcCard.left + innerPadX + (rcItem.left < 0 ? rcItem.left : 0);
+				const int accentIndent = theme.SelectionAccentBar() ? m_windowDpi->Scale(5) : 0;
+				int contentLeft = rcCard.left + innerPadX + accentIndent;
 				int contentRight = rcCard.right - innerPadX;
 
 				const int firstTenNum = GetFirstTenNum(nItem);
 				const bool drawKeycap = (m_bShowTextForFirstTenHotKeys && firstTenNum >= 0);
 				if (drawKeycap)
 				{
-					contentRight -= m_windowDpi->Scale(28);
+					contentRight -= m_windowDpi->Scale(30);
 				}
 
 				const bool showPastedDot = (m_showIfClipWasPasted && strSymbols.Find(_T("<pasted>")) >= 0);
+				const int pastedDotX = contentLeft;
 				if (showPastedDot)
 				{
-					contentLeft += m_windowDpi->Scale(10);
+					contentLeft += m_windowDpi->Scale(11);
 				}
 
 				CRect rcMedia(
@@ -654,85 +687,140 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 					drawInGroupIcon = false;
 				}
 
+				// Prepare display text and font metrics
+				CString display = csText;
+				if (m_linesPerRow <= 1)
+				{
+					display.TrimLeft(_T("\r\n\t "));
+					display.Replace(_T("\r\n"), _T(" "));
+					display.Replace(_T("\n"), _T(" "));
+					display.Replace(_T("\r"), _T(" "));
+				}
+				else
+				{
+					display.TrimLeft(_T("\r\n"));
+				}
+				display.Replace(_T("\t"), _T("    "));
+
+				LOGFONT lf = {};
+				if (m_Font.GetSafeHandle() != NULL)
+				{
+					m_Font.GetLogFont(&lf);
+				}
+				const float fontSizePx = (lf.lfHeight != 0)
+					? static_cast<float>(abs(lf.lfHeight))
+					: (13.0f * scale);
+				const int fontSizeInt = (std::max)(9, static_cast<int>(fontSizePx + 0.5f));
+				const CString rowFontName = (lf.lfFaceName[0] != _T('\0')) ? CString(lf.lfFaceName) : theme.FontFamily();
+				const bool rowBold = (lf.lfWeight >= FW_SEMIBOLD);
+
+				// Count crisp vector indicator icons to reserve horizontal space accurately
+				const bool hasGroupIcon = (strSymbols.Find(_T("<group>")) >= 0);
+				const bool hasStarIcon = (strSymbols.Find(_T("<noautodelete>")) >= 0);
+				const bool hasShortcutIcon = (strSymbols.Find(_T("<shortcut>")) >= 0);
+				const bool hasInGroupIcon = (drawInGroupIcon && strSymbols.Find(_T("<ingroup>")) >= 0);
+				const bool hasStickyIcon = (strSymbols.Find(_T("<sticky>")) >= 0);
+
+				const int iconCount = (hasGroupIcon ? 1 : 0) + (hasStarIcon ? 1 : 0) +
+					(hasShortcutIcon ? 1 : 0) + (hasInGroupIcon ? 1 : 0) + (hasStickyIcon ? 1 : 0);
+				const int iconSz = m_windowDpi->Scale(13);
+				const int iconStep = iconSz + m_windowDpi->Scale(5);
+				const int iconsTotalW = (iconCount > 0) ? (iconCount * iconStep + m_windowDpi->Scale(2)) : 0;
+
+				const bool tryRtf = (!onGlass && CGetSetOptions::m_bDrawRTF && GetItem_CF_RTF_ClipFormat(nItem) != NULL);
+
+				// Determine if clip visually fits on a single line so icons & text center cleanly
+				bool isSingleLineVisual = (m_linesPerRow <= 1);
+				if (!isSingleLineVisual && !tryRtf)
+				{
+					if (display.Find(_T('\n')) < 0 && display.Find(_T('\r')) < 0)
+					{
+						ModernGraphicsScope gsMeasure(buf);
+						if (gsMeasure.IsValid())
+						{
+							const float availW = static_cast<float>((std::max)(8, rcMedia.Width() - iconsTotalW));
+							const float textW = ModernUI::MeasureGdipTextWidth(gsMeasure.G(), display, rowFontName, fontSizePx, rowBold);
+							if (textW <= availW)
+							{
+								isSingleLineVisual = true;
+							}
+						}
+					}
+				}
+
+				const float cardCenterY = rcCard.top + rcCard.Height() * 0.5f;
+				const float firstLineCenterY = (std::min)(
+					cardCenterY,
+					static_cast<float>(rcMedia.top) + fontSizePx * 0.65f);
+				const float indicatorCenterY = isSingleLineVisual ? cardCenterY : firstLineCenterY;
+
+				// Check if search match highlighting applies
+				int searchMatchIdx = -1;
+				if (isSingleLineVisual && !m_searchText.IsEmpty() && !display.IsEmpty())
+				{
+					CString lowerDisp = display;
+					lowerDisp.MakeLower();
+					CString lowerQuery = m_searchText;
+					lowerQuery.MakeLower();
+					searchMatchIdx = lowerDisp.Find(lowerQuery);
+				}
+
+				const bool useClearType = (!tryRtf && isOpaqueCard && isSingleLineVisual && searchMatchIdx < 0);
+
 				auto DrawModernRowText = [&](Gdiplus::Graphics& g, const CRect& rcTextRect)
 				{
-					CString display = csText;
-					if (m_linesPerRow <= 1)
-					{
-						display.TrimLeft(_T("\r\n\t "));
-						display.Replace(_T("\r\n"), _T(" "));
-						display.Replace(_T("\n"), _T(" "));
-						display.Replace(_T("\r"), _T(" "));
-					}
-					else
-					{
-						display.TrimLeft(_T("\r\n"));
-					}
-					display.Replace(_T("\t"), _T("    "));
-
-					LOGFONT lf = {};
-					if (m_Font.GetSafeHandle() != NULL)
-					{
-						m_Font.GetLogFont(&lf);
-					}
-					const float fontSizePx = (lf.lfHeight != 0)
-						? static_cast<float>(abs(lf.lfHeight))
-						: (13.0f * scale);
-					const CString rowFontName = (lf.lfFaceName[0] != _T('\0')) ? CString(lf.lfFaceName) : theme.FontFamily();
-					const bool rowBold = (lf.lfWeight >= FW_SEMIBOLD);
-
 					const Gdiplus::Color baseTextCol = ModernUI::ToGdipColor(textColorRef, 255);
 					const Gdiplus::RectF textF = ModernUI::ToRectF(rcTextRect);
-					const Gdiplus::StringAlignment vAlign = (m_linesPerRow <= 1) ? Gdiplus::StringAlignmentCenter : Gdiplus::StringAlignmentNear;
+					const Gdiplus::StringAlignment vAlign = isSingleLineVisual
+						? Gdiplus::StringAlignmentCenter
+						: Gdiplus::StringAlignmentNear;
 
 					bool drewHighlighted = false;
-					if (m_linesPerRow <= 1 && !m_searchText.IsEmpty() && !display.IsEmpty())
+					if (isSingleLineVisual && searchMatchIdx >= 0)
 					{
-						CString lowerDisp = display;
-						lowerDisp.MakeLower();
-						CString lowerQuery = m_searchText;
-						lowerQuery.MakeLower();
-						const int matchIdx = lowerDisp.Find(lowerQuery);
-						if (matchIdx >= 0)
+						const CString pre = display.Left(searchMatchIdx);
+						const CString hit = display.Mid(searchMatchIdx, m_searchText.GetLength());
+						const CString post = display.Mid(searchMatchIdx + m_searchText.GetLength());
+
+						const float preW = ModernUI::MeasureGdipTextWidth(g, pre, rowFontName, fontSizePx, rowBold);
+						const float hitW = ModernUI::MeasureGdipTextWidth(g, hit, rowFontName, fontSizePx, true);
+
+						if (preW < textF.Width - 10.0f * scale)
 						{
-							const CString pre = display.Left(matchIdx);
-							const CString hit = display.Mid(matchIdx, m_searchText.GetLength());
-							const CString post = display.Mid(matchIdx + m_searchText.GetLength());
+							const Gdiplus::Color hlTextColor = activeMacSelection
+								? Gdiplus::Color(255, 255, 255, 255)
+								: ModernUI::ToGdipColor(theme.SearchTextHighlight(), 255);
+							const Gdiplus::Color hlPillColor = activeMacSelection
+								? Gdiplus::Color(70, 255, 255, 255)
+								: Gdiplus::Color(36, GetRValue(theme.SearchTextHighlight()), GetGValue(theme.SearchTextHighlight()), GetBValue(theme.SearchTextHighlight()));
 
-							const float preW = ModernUI::MeasureGdipTextWidth(g, pre, rowFontName, fontSizePx, rowBold);
-							const float hitW = ModernUI::MeasureGdipTextWidth(g, hit, rowFontName, fontSizePx, true);
-
-							if (preW < textF.Width - 10.0f * scale)
+							float curX = textF.X;
+							if (!pre.IsEmpty())
 							{
-								Gdiplus::Color hlColor = ModernUI::ToGdipColor(theme.SearchTextHighlight(), 255);
-								if (isSelected && bListHasFocus && theme.WindowStyle() == ThemeWindowStyle::MacOS)
-								{
-									hlColor = Gdiplus::Color(255, 255, 224, 102);
-								}
-
-								float curX = textF.X;
-								if (!pre.IsEmpty())
-								{
-									Gdiplus::RectF rPre(curX, textF.Y, (std::min)(preW + 2.0f, textF.Width), textF.Height);
-									ModernUI::DrawGdipText(g, pre, rPre, rowFontName, fontSizePx, rowBold, baseTextCol, Gdiplus::StringAlignmentNear, vAlign, true, false, onGlass);
-									curX += preW;
-								}
-
-								if (curX < textF.GetRight())
-								{
-									const float remW = textF.GetRight() - curX;
-									Gdiplus::RectF rHit(curX, textF.Y, (std::min)(hitW + 2.0f, remW), textF.Height);
-									ModernUI::DrawGdipText(g, hit, rHit, rowFontName, fontSizePx, true, hlColor, Gdiplus::StringAlignmentNear, vAlign, true, true, onGlass);
-									curX += hitW;
-								}
-
-								if (!post.IsEmpty() && curX < textF.GetRight())
-								{
-									Gdiplus::RectF rPost(curX, textF.Y, textF.GetRight() - curX, textF.Height);
-									ModernUI::DrawGdipText(g, post, rPost, rowFontName, fontSizePx, rowBold, baseTextCol, Gdiplus::StringAlignmentNear, vAlign, true, true, onGlass);
-								}
-								drewHighlighted = true;
+								Gdiplus::RectF rPre(curX, textF.Y, (std::min)(preW + 1.0f, textF.Width), textF.Height);
+								ModernUI::DrawGdipText(g, pre, rPre, rowFontName, fontSizePx, rowBold, baseTextCol, Gdiplus::StringAlignmentNear, vAlign, true, false, onGlass);
+								curX += preW;
 							}
+
+							if (curX < textF.GetRight())
+							{
+								const float remW = textF.GetRight() - curX;
+								const float drawnHitW = (std::min)(hitW, remW);
+								const float pillH = (std::min)(textF.Height, fontSizePx + 4.0f * scale);
+								Gdiplus::RectF rPill(curX - 1.5f * scale, textF.Y + (textF.Height - pillH) * 0.5f, drawnHitW + 3.0f * scale, pillH);
+								ModernUI::FillRoundedRect(g, rPill, 3.0f * scale, hlPillColor);
+
+								Gdiplus::RectF rHit(curX, textF.Y, (std::min)(hitW + 2.0f, remW), textF.Height);
+								ModernUI::DrawGdipText(g, hit, rHit, rowFontName, fontSizePx, true, hlTextColor, Gdiplus::StringAlignmentNear, vAlign, true, true, onGlass);
+								curX += hitW;
+							}
+
+							if (!post.IsEmpty() && curX < textF.GetRight())
+							{
+								Gdiplus::RectF rPost(curX, textF.Y, textF.GetRight() - curX, textF.Height);
+								ModernUI::DrawGdipText(g, post, rPost, rowFontName, fontSizePx, rowBold, baseTextCol, Gdiplus::StringAlignmentNear, vAlign, true, true, onGlass);
+							}
+							drewHighlighted = true;
 						}
 					}
 
@@ -748,13 +836,13 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 							baseTextCol,
 							Gdiplus::StringAlignmentNear,
 							vAlign,
-							(m_linesPerRow <= 1),
+							isSingleLineVisual,
 							true,
 							onGlass);
 					}
 				};
 
-				const bool tryRtf = (!onGlass && CGetSetOptions::m_bDrawRTF && GetItem_CF_RTF_ClipFormat(nItem) != NULL);
+				CRect rcTextArea = rcMedia;
 
 				{
 					ModernGraphicsScope gs(buf);
@@ -764,10 +852,13 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 
 						if (showPastedDot)
 						{
-							const float dotSz = 5.0f * scale;
-							const float dotX = static_cast<float>(rcCard.left + innerPadX);
-							const float dotY = rcCard.top + (rcCard.Height() - dotSz) * 0.5f;
-							Gdiplus::SolidBrush pastedBrush(ModernUI::ToGdipColor(theme.ClipPastedColor(), 255));
+							const float dotSz = 5.5f * scale;
+							const float dotX = static_cast<float>(pastedDotX);
+							const float dotY = indicatorCenterY - dotSz * 0.5f;
+							const Gdiplus::Color dotCol = activeMacSelection
+								? Gdiplus::Color(245, 255, 255, 255)
+								: ModernUI::ToGdipColor(theme.ClipPastedColor(), 255);
+							Gdiplus::SolidBrush pastedBrush(dotCol);
 							g.FillEllipse(&pastedBrush, dotX, dotY, dotSz, dotSz);
 						}
 
@@ -777,21 +868,20 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 							if (firstTenNum == 10) keyStr = _T("0");
 							else keyStr.Format(_T("%d"), firstTenNum);
 
-							const float kw = 20.0f * scale;
-							const float kh = 18.0f * scale;
+							const float kw = 22.0f * scale;
+							const float kh = 19.0f * scale;
 							const float kx = static_cast<float>(rcCard.right - innerPadX) - kw;
-							const float ky = rcCard.top + (rcCard.Height() - kh) * 0.5f;
+							const float ky = cardCenterY - kh * 0.5f;
 							Gdiplus::RectF rcKey(kx, ky, kw, kh);
 
-							const bool activeMacSelection = (isSelected && bListHasFocus && theme.WindowStyle() == ThemeWindowStyle::MacOS);
 							Gdiplus::Color badgeBg = activeMacSelection
-								? Gdiplus::Color(60, 255, 255, 255)
-								: ModernUI::ToGdipColor(theme.KeyBadgeBG(), onGlass ? 210 : 255);
+								? Gdiplus::Color(55, 255, 255, 255)
+								: ModernUI::ToGdipColor(theme.KeyBadgeBG(), onGlass ? 195 : 255);
 							Gdiplus::Color badgeBorder = activeMacSelection
 								? Gdiplus::Color(95, 255, 255, 255)
-								: ModernUI::ToGdipColor(theme.KeyBadgeBorder(), onGlass ? 180 : 255);
+								: ModernUI::ToGdipColor(theme.KeyBadgeBorder(), onGlass ? 165 : 255);
 							Gdiplus::Color badgeText = activeMacSelection
-								? Gdiplus::Color(255, 255, 255, 255)
+								? ModernUI::ToGdipColor(textColorRef, 255)
 								: ModernUI::ToGdipColor(theme.KeyBadgeText(), 255);
 
 							ModernUI::FillRoundedRect(g, rcKey, 5.0f * scale, badgeBg);
@@ -799,37 +889,70 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 							ModernUI::DrawGdipText(g, keyStr, rcKey, theme.FontFamily(), 10.5f * scale, true, badgeText, Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter, true, false, onGlass);
 						}
 
-						auto DrawSymbolIcon = [&](CGdiImageDrawer& drawer)
+						auto DrawModernBadgeIcon = [&](ModernIcon icon, Gdiplus::Color col)
 						{
-							Gdiplus::Bitmap* bmp = drawer.GetBitmap();
-							if (bmp == nullptr)
-							{
-								return;
-							}
-							const int iconSz = (std::min)(rcMedia.Height(), m_windowDpi->Scale(16));
-							const int iy = rcMedia.top + (rcMedia.Height() - iconSz) / 2;
-							g.DrawImage(bmp, rcMedia.left, iy, iconSz, iconSz);
-							rcMedia.left += iconSz + m_windowDpi->Scale(4);
+							const float sz = static_cast<float>(iconSz);
+							Gdiplus::RectF rIco(static_cast<float>(rcTextArea.left), indicatorCenterY - sz * 0.5f, sz, sz);
+							ModernUI::DrawVectorIcon(g, icon, rIco, col, 1.35f * scale);
+							rcTextArea.left += iconStep;
 						};
 
-						if (strSymbols.GetLength() > 0)
+						if (iconCount > 0)
 						{
-							if (strSymbols.Find(_T("<group>")) >= 0) DrawSymbolIcon(m_groupFolder);
-							if (strSymbols.Find(_T("<noautodelete>")) >= 0) DrawSymbolIcon(m_dontDeleteImage);
-							if (strSymbols.Find(_T("<shortcut>")) >= 0) DrawSymbolIcon(m_shortCutImage);
-							if (drawInGroupIcon && strSymbols.Find(_T("<ingroup>")) >= 0) DrawSymbolIcon(m_inFolderImage);
-							if (strSymbols.Find(_T("<sticky>")) >= 0) DrawSymbolIcon(m_stickyImage);
+							const Gdiplus::Color activeSelCol = ModernUI::ToGdipColor(textColorRef, 235);
+							if (hasGroupIcon)
+							{
+								DrawModernBadgeIcon(ModernIcon::FolderFilled, activeMacSelection ? activeSelCol : ModernUI::ToGdipColor(theme.AccentColor(), 255));
+							}
+							if (hasStarIcon)
+							{
+								const Gdiplus::Color starCol = theme.IsDarkTheme()
+									? Gdiplus::Color(255, 255, 196, 46)
+									: Gdiplus::Color(255, 230, 158, 0);
+								DrawModernBadgeIcon(ModernIcon::StarFilled, activeMacSelection ? activeSelCol : starCol);
+							}
+							if (hasShortcutIcon)
+							{
+								DrawModernBadgeIcon(ModernIcon::ShortcutKey, activeMacSelection ? activeSelCol : ModernUI::ToGdipColor(theme.AccentColor(), 255));
+							}
+							if (hasInGroupIcon)
+							{
+								DrawModernBadgeIcon(ModernIcon::InFolder, activeMacSelection ? activeSelCol : ModernUI::ToGdipColor(theme.FooterTextColor(), 220));
+							}
+							if (hasStickyIcon)
+							{
+								DrawModernBadgeIcon(ModernIcon::StickyPin, activeMacSelection ? activeSelCol : ModernUI::ToGdipColor(theme.AccentColor(), 255));
+							}
+							rcTextArea.left += m_windowDpi->Scale(2);
 						}
 
-						if (!tryRtf)
+						if (!tryRtf && !useClearType)
 						{
-							const float clipLeft = static_cast<float>(rcCard.left + innerPadX);
+							const float clipLeft = static_cast<float>(rcTextArea.left);
 							const float clipRight = static_cast<float>(contentRight);
-							g.SetClip(Gdiplus::RectF(clipLeft, static_cast<float>(rcCard.top), (std::max)(1.0f, clipRight - clipLeft), static_cast<float>(rcCard.Height())));
-							DrawModernRowText(g, rcMedia);
-							g.ResetClip();
+							if (clipRight > clipLeft)
+							{
+								CRect rcDrawText(rcTextArea.left, isSingleLineVisual ? rcCard.top : rcMedia.top, contentRight, isSingleLineVisual ? rcCard.bottom : rcMedia.bottom);
+								g.SetClip(Gdiplus::RectF(clipLeft, static_cast<float>(rcCard.top), clipRight - clipLeft, static_cast<float>(rcCard.Height())));
+								DrawModernRowText(g, rcDrawText);
+								g.ResetClip();
+							}
 						}
 					}
+				}
+
+				if (useClearType && contentRight > rcTextArea.left)
+				{
+					CRect rcClearType(rcTextArea.left, rcCard.top, contentRight, rcCard.bottom);
+					ModernUI::DrawClearTypeText(
+						buf,
+						display,
+						rcClearType,
+						rowFontName,
+						fontSizeInt,
+						rowBold,
+						textColorRef,
+						DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 				}
 
 				if (tryRtf)
@@ -838,11 +961,11 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 					{
 						CDC* pMemDC = CDC::FromHandle(buf.DC());
 						const int prevBk = pMemDC->SetBkMode(TRANSPARENT);
-						rtfDrawn = (DrawRtfText(nItem, rcMedia, pMemDC) != FALSE);
+						rtfDrawn = (DrawRtfText(nItem, rcTextArea, pMemDC) != FALSE);
 						pMemDC->SetBkMode(prevBk);
 						if (rtfDrawn)
 						{
-							buf.FixZeroAlphaPixels(rcMedia);
+							buf.FixZeroAlphaPixels(rcTextArea);
 						}
 					}
 					if (!rtfDrawn)
@@ -850,12 +973,12 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 						ModernGraphicsScope gs(buf);
 						if (gs.IsValid())
 						{
-							DrawModernRowText(gs.G(), rcMedia);
+							DrawModernRowText(gs.G(), rcTextArea);
 						}
 					}
 				}
 
-				buf.BlitTo(pDC->m_hDC, (std::max)(0L, rcItem.left), rcItem.top);
+				buf.BlitTo(pDC->m_hDC, 0, rcItem.top);
 				*pResult = CDRF_SKIPDEFAULT;
 				return;
 			}
@@ -1616,16 +1739,36 @@ BOOL CQListCtrl::OnEraseBkgnd(CDC* pDC)
 	CRect rect;
 	GetClientRect(&rect);
 
-	if (CGetSetOptions::m_Theme.HasGlassBackdrop() && rect.Width() > 0 && rect.Height() > 0)
+	if (CGetSetOptions::m_Theme.IsModernStyle() && rect.Width() > 0 && rect.Height() > 0)
 	{
-		ModernDIBBuffer buf(pDC->m_hDC, rect.Width(), rect.Height());
-		if (buf.IsValid())
+		CRect rcClip;
+		if (pDC->GetClipBox(&rcClip) == ERROR || rcClip.IsRectEmpty())
 		{
-			buf.ClearPremultiplied(ModernUI::ToGdipColor(
-				CGetSetOptions::m_Theme.GlassTintColor(),
-				static_cast<BYTE>(CGetSetOptions::m_Theme.GlassTintAlpha())));
-			buf.BlitTo(pDC->m_hDC, 0, 0);
-			return TRUE;
+			rcClip = rect;
+		}
+		else
+		{
+			rcClip.IntersectRect(rcClip, rect);
+		}
+
+		if (!rcClip.IsRectEmpty())
+		{
+			ModernDIBBuffer buf(pDC->m_hDC, rcClip.Width(), rcClip.Height());
+			if (buf.IsValid())
+			{
+				if (ModernUI::IsGlassBackdropActive(CGetSetOptions::m_Theme))
+				{
+					buf.ClearPremultiplied(ModernUI::ToGdipColor(
+						CGetSetOptions::m_Theme.GlassTintColor(),
+						static_cast<BYTE>(CGetSetOptions::m_Theme.GlassTintAlpha())));
+				}
+				else
+				{
+					buf.ClearPremultiplied(ModernUI::ToGdipColor(CGetSetOptions::m_Theme.MainWindowBG(), 255));
+				}
+				buf.BlitTo(pDC->m_hDC, rcClip.left, rcClip.top);
+				return TRUE;
+			}
 		}
 	}
 
@@ -1822,17 +1965,6 @@ BOOL CQListCtrl::PreTranslateMessage(MSG* pMsg)
 		if (HandleKeyDown(pMsg->wParam, pMsg->lParam))
 			return TRUE;
 		break; // end case WM_KEYDOWN
-	case WM_MOUSEWHEEL:
-		// Will be handled by default, but ensure scrollbar updates after
-		{
-			BOOL result = CListCtrl::PreTranslateMessage(pMsg);
-			CWnd* pParent = GetParent();
-			if (pParent && pParent->GetSafeHwnd())
-			{
-				pParent->PostMessage(NM_UPDATE_SCROLLBAR, TRUE, 0);
-			}
-			return result;
-		}
 
 	case WM_VSCROLL:
 		ASSERT(FALSE);
@@ -2274,6 +2406,11 @@ CClipFormatQListCtrl* CQListCtrl::GetItem_CF_RTF_ClipFormat(int nItem)
 
 void CQListCtrl::OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
 {
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		return;
+	}
+
 	CListCtrl::OnHScroll(nSBCode, nPos, pScrollBar);
 }
 
@@ -2343,6 +2480,16 @@ BOOL CQListCtrl::SetItemCountEx(int iCount, DWORD dwFlags /* = 0 */)
 void CQListCtrl::OnSelectionChange(NMHDR* pNMHDR, LRESULT* pResult)
 {
 	NMLISTVIEW* pnmv = (NMLISTVIEW*)pNMHDR;
+
+	if (CGetSetOptions::m_Theme.IsModernStyle() &&
+		(pnmv->uChanged & LVIF_STATE) &&
+		((pnmv->uOldState ^ pnmv->uNewState) & LVIS_SELECTED))
+	{
+		if (pnmv->iItem > 0 && pnmv->iItem - 1 < GetItemCount())
+		{
+			RedrawItems(pnmv->iItem - 1, pnmv->iItem - 1);
+		}
+	}
 
 	if ((pnmv->uNewState == 3) ||
 		(pnmv->uNewState == 1))
@@ -2479,10 +2626,79 @@ void CQListCtrl::SetLogFont(LOGFONT& font)
 	SetFont(&m_Font);
 }
 
+void CQListCtrl::OnSize(UINT nType, int cx, int cy)
+{
+	CListCtrl::OnSize(nType, cx, cy);
+
+	if (CGetSetOptions::m_Theme.IsModernStyle() && cx > 0 && cy > 0)
+	{
+		// Invalidate full list client area on resize so right-aligned cards and keycap badges never smear
+		Invalidate(FALSE);
+	}
+}
+
+void CQListCtrl::UpdateHoveredItemFromCursor()
+{
+	if (!CGetSetOptions::m_Theme.IsModernStyle() || !::IsWindow(m_hWnd))
+	{
+		return;
+	}
+
+	CPoint pt;
+	if (!::GetCursorPos(&pt))
+	{
+		return;
+	}
+	ScreenToClient(&pt);
+
+	CRect rcClient;
+	GetClientRect(&rcClient);
+	const int hit = rcClient.PtInRect(pt) ? HitTest(pt) : -1;
+
+	if (hit != m_hoveredItem)
+	{
+		const int oldHover = m_hoveredItem;
+		m_hoveredItem = hit;
+		const int count = GetItemCount();
+		if (oldHover >= 0 && oldHover < count)
+		{
+			RedrawItems((std::max)(0, oldHover - 1), oldHover);
+		}
+		if (m_hoveredItem >= 0 && m_hoveredItem < count)
+		{
+			RedrawItems((std::max)(0, m_hoveredItem - 1), m_hoveredItem);
+		}
+		UpdateWindow();
+	}
+}
+
+BOOL CQListCtrl::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
+{
+	BOOL result = CListCtrl::OnMouseWheel(nFlags, zDelta, pt);
+
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		UpdateHoveredItemFromCursor();
+	}
+
+	CWnd* pParent = GetParent();
+	if (pParent && pParent->GetSafeHwnd())
+	{
+		pParent->PostMessage(NM_UPDATE_SCROLLBAR, TRUE, 0);
+	}
+
+	return result;
+}
+
 void CQListCtrl::OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
 {
 	CListCtrl::OnVScroll(nSBCode, nPos, pScrollBar);
-	
+
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		UpdateHoveredItemFromCursor();
+	}
+
 	// Notify parent to update modern scrollbar
 	CWnd* pParent = GetParent();
 	if (pParent && pParent->GetSafeHwnd())
@@ -2540,11 +2756,11 @@ void CQListCtrl::OnMouseMove(UINT nFlags, CPoint point)
 			const int count = GetItemCount();
 			if (oldHover >= 0 && oldHover < count)
 			{
-				RedrawItems(oldHover, oldHover);
+				RedrawItems((std::max)(0, oldHover - 1), oldHover);
 			}
 			if (m_hoveredItem >= 0 && m_hoveredItem < count)
 			{
-				RedrawItems(m_hoveredItem, m_hoveredItem);
+				RedrawItems((std::max)(0, m_hoveredItem - 1), m_hoveredItem);
 			}
 			UpdateWindow();
 		}
@@ -2556,24 +2772,18 @@ void CQListCtrl::OnMouseMove(UINT nFlags, CPoint point)
 		this->GetWindowRect(&crWindow);
 		ScreenToClient(&crWindow);
 
-		// Don't subtract scrollbar size - detect in the full window area
-		// This prevents flickering when scrollbar appears/disappears
-
 		if (MouseInScrollBarArea(crWindow, point))
 		{
-			// Show scrollbar immediately when mouse enters scrollbar area
 			if (m_mouseOverScrollAreaStart == 0)
 			{
 				m_mouseOverScrollAreaStart = GetTickCount();
-				
-				// For modern scrollbar, notify parent
+
 				if (CGetSetOptions::m_useModernScrollBar)
 				{
 					GetParent()->PostMessage(NM_UPDATE_SCROLLBAR, TRUE, 0);
 				}
 				else
 				{
-					// For native scrollbar, show immediately and start hide timer
 					m_timerToHideScrollAreaSet = true;
 					GetParent()->SendMessage(NM_SHOW_HIDE_SCROLLBARS, 1, 0);
 					SetTimer(TIMER_HIDE_SCROL, 1000, NULL);
@@ -2603,7 +2813,7 @@ LRESULT CQListCtrl::OnMouseLeave(WPARAM wParam, LPARAM lParam)
 		m_hoveredItem = -1;
 		if (oldHover < GetItemCount())
 		{
-			RedrawItems(oldHover, oldHover);
+			RedrawItems((std::max)(0, oldHover - 1), oldHover);
 			UpdateWindow();
 		}
 	}
@@ -2612,6 +2822,25 @@ LRESULT CQListCtrl::OnMouseLeave(WPARAM wParam, LPARAM lParam)
 
 bool CQListCtrl::MouseInScrollBarArea(CRect crWindow, CPoint point)
 {
+	if (CGetSetOptions::m_Theme.IsModernStyle() && m_windowDpi != NULL)
+	{
+		// In modern style, m_lstHeader may be wider than the parent to clip the native scrollbar.
+		// Measure against the visible parent client width and only check the vertical scrollbar gutter.
+		int visibleW = crWindow.Width();
+		if (CWnd* pParent = GetParent())
+		{
+			CRect rcParent;
+			pParent->GetClientRect(&rcParent);
+			if (rcParent.Width() > 0 && rcParent.Width() < visibleW)
+			{
+				visibleW = rcParent.Width();
+			}
+		}
+
+		const int triggerZone = m_windowDpi->Scale(22);
+		return (point.x >= crWindow.left + visibleW - triggerZone && point.x <= crWindow.left + visibleW);
+	}
+
 	int scrollBarWidth = m_windowDpi->Scale(::GetSystemMetrics(SM_CXVSCROLL));
 	int scrollBarHeight = m_windowDpi->Scale(::GetSystemMetrics(SM_CYHSCROLL));
 	int extraMargin = m_windowDpi->Scale(6); // Small extra margin for easier detection
@@ -2622,10 +2851,6 @@ bool CQListCtrl::MouseInScrollBarArea(CRect crWindow, CPoint point)
 	// Detect from the right edge of the window (includes scrollbar area when visible)
 	crRight.left = crRight.right - scrollBarWidth - extraMargin;
 	crBottom.top = crBottom.bottom - scrollBarHeight - extraMargin;
-
-	/*CString cs;
-	cs.Format(_T("point.x: %d, Width: %d, Height: %d\n"), point.x, crWindow.Width(), crWindow.Height());
-	OutputDebugString(cs);*/
 
 	if (crRight.PtInRect(point) || crBottom.PtInRect(point))
 	{
@@ -2780,6 +3005,11 @@ void CQListCtrl::CreateSmallFont()
 
 void CQListCtrl::OnMouseHWheel(UINT nFlags, short zDelta, CPoint pt)
 {
+	if (CGetSetOptions::m_Theme.IsModernStyle())
+	{
+		return;
+	}
+
 	if (zDelta < 0)
 	{
 		this->SendMessage(WM_HSCROLL, SB_LINERIGHT, NULL);

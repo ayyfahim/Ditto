@@ -6,6 +6,7 @@
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "uxtheme.lib")
+#pragma comment(lib, "msimg32.lib")
 
 namespace
 {
@@ -42,22 +43,32 @@ namespace
 
 	bool IsWindows11BuildOrGreater(DWORD minBuild)
 	{
-		using FnRtlGetVersion = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
-		HMODULE hNtDll = ::GetModuleHandleW(L"ntdll.dll");
-		if (hNtDll != NULL)
+		static DWORD cachedBuild = 0;
+		static DWORD cachedMajor = 0;
+		static bool initialized = false;
+
+		if (!initialized)
 		{
-			auto pRtlGetVersion = reinterpret_cast<FnRtlGetVersion>(::GetProcAddress(hNtDll, "RtlGetVersion"));
-			if (pRtlGetVersion != nullptr)
+			initialized = true;
+			using FnRtlGetVersion = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
+			HMODULE hNtDll = ::GetModuleHandleW(L"ntdll.dll");
+			if (hNtDll != NULL)
 			{
-				RTL_OSVERSIONINFOW rovi = {};
-				rovi.dwOSVersionInfoSize = sizeof(rovi);
-				if (pRtlGetVersion(&rovi) == 0)
+				auto pRtlGetVersion = reinterpret_cast<FnRtlGetVersion>(::GetProcAddress(hNtDll, "RtlGetVersion"));
+				if (pRtlGetVersion != nullptr)
 				{
-					return rovi.dwMajorVersion > 10 || (rovi.dwMajorVersion == 10 && rovi.dwBuildNumber >= minBuild);
+					RTL_OSVERSIONINFOW rovi = {};
+					rovi.dwOSVersionInfoSize = sizeof(rovi);
+					if (pRtlGetVersion(&rovi) == 0)
+					{
+						cachedMajor = rovi.dwMajorVersion;
+						cachedBuild = rovi.dwBuildNumber;
+					}
 				}
 			}
 		}
-		return false;
+
+		return cachedMajor > 10 || (cachedMajor == 10 && cachedBuild >= minBuild);
 	}
 
 	std::unique_ptr<Gdiplus::Font> CreateResolvedFont(const CString& fontName, float fontSizePx, bool bold)
@@ -91,6 +102,29 @@ namespace
 		}
 
 		return std::make_unique<Gdiplus::Font>(Gdiplus::FontFamily::GenericSansSerif(), clampedPx, style, Gdiplus::UnitPixel);
+	}
+
+	HFONT CreateResolvedGdiFont(const CString& fontName, int fontSizePx, bool bold)
+	{
+		const int clampedPx = (std::max)(8, fontSizePx);
+		CString face = fontName;
+		face.Trim();
+		if (face.IsEmpty())
+		{
+			face = _T("Segoe UI");
+		}
+
+		LOGFONT lf = {};
+		lf.lfHeight = -clampedPx;
+		lf.lfWeight = bold ? FW_SEMIBOLD : FW_NORMAL;
+		lf.lfCharSet = DEFAULT_CHARSET;
+		lf.lfOutPrecision = OUT_DEFAULT_PRECIS;
+		lf.lfClipPrecision = CLIP_DEFAULT_PRECIS;
+		lf.lfQuality = CLEARTYPE_QUALITY;
+		lf.lfPitchAndFamily = DEFAULT_PITCH | FF_SWISS;
+		lstrcpyn(lf.lfFaceName, face, LF_FACESIZE);
+
+		return ::CreateFontIndirect(&lf);
 	}
 }
 
@@ -278,6 +312,27 @@ ModernGraphicsScope::~ModernGraphicsScope()
 
 namespace ModernUI
 {
+	bool IsGlassBackdropActive(const CTheme& theme)
+	{
+		if (!theme.IsModernStyle() || !theme.HasGlassBackdrop())
+		{
+			return false;
+		}
+
+		if (!IsWindows11BuildOrGreater(22621))
+		{
+			return false;
+		}
+
+		BOOL compositionEnabled = FALSE;
+		if (FAILED(::DwmIsCompositionEnabled(&compositionEnabled)) || !compositionEnabled)
+		{
+			return false;
+		}
+
+		return true;
+	}
+
 	void ApplyAppDarkMenuMode(bool isDark)
 	{
 		HMODULE hUxTheme = ::GetModuleHandleW(L"uxtheme.dll");
@@ -305,6 +360,16 @@ namespace ModernUI
 		}
 	}
 
+	void ApplyControlTheme(HWND hWnd, bool isDark)
+	{
+		if (!::IsWindow(hWnd))
+		{
+			return;
+		}
+
+		::SetWindowTheme(hWnd, isDark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+	}
+
 	void ApplyWindowThemeEffects(HWND hWnd, const CTheme& theme, bool forceOpaqueClient)
 	{
 		if (!::IsWindow(hWnd))
@@ -326,7 +391,7 @@ namespace ModernUI
 			int backdrop = MODERN_DWMSBT_NONE;
 			MARGINS margins = { 0, 0, 0, 1 };
 
-			if (!forceOpaqueClient && theme.HasGlassBackdrop() && IsWindows11BuildOrGreater(22621))
+			if (!forceOpaqueClient && IsGlassBackdropActive(theme))
 			{
 				switch (theme.GlassMode())
 				{
@@ -343,10 +408,13 @@ namespace ModernUI
 					backdrop = MODERN_DWMSBT_NONE;
 					break;
 				}
-				margins = { -1, -1, -1, -1 };
 			}
 
-			::DwmSetWindowAttribute(hWnd, MODERN_DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+			HRESULT hr = ::DwmSetWindowAttribute(hWnd, MODERN_DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+			if (backdrop != MODERN_DWMSBT_NONE && SUCCEEDED(hr))
+			{
+				margins = { -1, -1, -1, -1 };
+			}
 			::DwmExtendFrameIntoClientArea(hWnd, &margins);
 		}
 		else
@@ -455,26 +523,74 @@ namespace ModernUI
 		}
 
 		auto font = CreateResolvedFont(fontName, fontSizePx, bold);
-		Gdiplus::StringFormat fmt(Gdiplus::StringFormatFlagsNoClip);
-		fmt.SetAlignment(hAlign);
-		fmt.SetLineAlignment(vAlign);
+
+		// GenericTypographic matches MeasureGdipTextWidth exactly (zero phantom side padding)
+		Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+		INT flags = fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces;
 		if (singleLine)
 		{
-			fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap);
+			flags |= Gdiplus::StringFormatFlagsNoWrap;
 		}
-		if (ellipsis)
+		else
 		{
-			fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+			flags |= Gdiplus::StringFormatFlagsLineLimit;
 		}
+		fmt.SetFormatFlags(flags);
+		fmt.SetAlignment(hAlign);
+		fmt.SetLineAlignment(vAlign);
+		fmt.SetTrimming(ellipsis ? Gdiplus::StringTrimmingEllipsisCharacter : Gdiplus::StringTrimmingNone);
 
+		// PixelOffsetModeHighQuality (-0.5px shift) causes vertical-stem moire on GDI+ text.
+		// Always reset PixelOffsetModeDefault for crisp, evenly-lit glyphs.
+		const auto prevPixelOffset = g.GetPixelOffsetMode();
 		const auto prevHint = g.GetTextRenderingHint();
+		g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeDefault);
 		g.SetTextRenderingHint(onGlass
-			? Gdiplus::TextRenderingHintAntiAliasGridFit
-			: Gdiplus::TextRenderingHintClearTypeGridFit);
+			? Gdiplus::TextRenderingHintAntiAlias
+			: Gdiplus::TextRenderingHintAntiAliasGridFit);
 
 		Gdiplus::SolidBrush brush(color);
 		g.DrawString(text, text.GetLength(), font.get(), rect, &fmt, &brush);
+
 		g.SetTextRenderingHint(prevHint);
+		g.SetPixelOffsetMode(prevPixelOffset);
+	}
+
+	void DrawClearTypeText(
+		ModernDIBBuffer& buf,
+		const CString& text,
+		const CRect& rect,
+		const CString& fontName,
+		int fontSizePx,
+		bool bold,
+		COLORREF color,
+		UINT dtFlags)
+	{
+		if (!buf.IsValid() || text.IsEmpty() || rect.Width() <= 1 || rect.Height() <= 1)
+		{
+			return;
+		}
+
+		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold);
+		if (hFont == NULL)
+		{
+			return;
+		}
+
+		HDC hdc = buf.DC();
+		HFONT hOldFont = static_cast<HFONT>(::SelectObject(hdc, hFont));
+		const int oldBk = ::SetBkMode(hdc, TRANSPARENT);
+		const COLORREF oldCol = ::SetTextColor(hdc, color);
+
+		CRect rcDraw(rect);
+		::DrawTextW(hdc, text, text.GetLength(), &rcDraw, dtFlags | DT_NOPREFIX);
+
+		::SetTextColor(hdc, oldCol);
+		::SetBkMode(hdc, oldBk);
+		::SelectObject(hdc, hOldFont);
+		::DeleteObject(hFont);
+
+		buf.ForceOpaqueAlpha(&rect);
 	}
 
 	float MeasureGdipTextWidth(
@@ -493,9 +609,14 @@ namespace ModernUI
 		Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
 		fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces | Gdiplus::StringFormatFlagsNoWrap);
 
+		const auto prevPixelOffset = g.GetPixelOffsetMode();
+		g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeDefault);
+
 		Gdiplus::RectF layout(0.0f, 0.0f, 4096.0f, 512.0f);
 		Gdiplus::RectF bounds;
 		g.MeasureString(text, text.GetLength(), font.get(), layout, &fmt, &bounds);
+
+		g.SetPixelOffsetMode(prevPixelOffset);
 		return bounds.Width;
 	}
 
@@ -521,17 +642,17 @@ namespace ModernUI
 		};
 
 		const DotDef dots[3] = {
-			{ rcClose, Gdiplus::Color(255, 255, 95, 86),  Gdiplus::Color(255, 224, 68, 62),  Gdiplus::Color(220, 77, 0, 0),   1 },
-			{ rcMin,   Gdiplus::Color(255, 255, 189, 46), Gdiplus::Color(255, 222, 161, 35), Gdiplus::Color(220, 105, 65, 0), 2 },
-			{ rcPin,   Gdiplus::Color(255, 39, 201, 63),  Gdiplus::Color(255, 26, 171, 41),  Gdiplus::Color(220, 0, 75, 12),  3 }
+			{ rcClose, Gdiplus::Color(255, 255, 95, 87),  Gdiplus::Color(255, 224, 68, 62),  Gdiplus::Color(225, 77, 0, 0),   1 },
+			{ rcMin,   Gdiplus::Color(255, 254, 188, 46), Gdiplus::Color(255, 216, 158, 36), Gdiplus::Color(225, 105, 65, 0), 2 },
+			{ rcPin,   Gdiplus::Color(255, 40, 200, 64),  Gdiplus::Color(255, 26, 171, 41),  Gdiplus::Color(225, 0, 75, 12),  3 }
 		};
 
 		const Gdiplus::Color inactiveFill = isDark
-			? Gdiplus::Color(125, 120, 120, 128)
-			: Gdiplus::Color(165, 190, 190, 196);
+			? Gdiplus::Color(115, 128, 128, 136)
+			: Gdiplus::Color(155, 195, 195, 202);
 		const Gdiplus::Color inactiveStroke = isDark
-			? Gdiplus::Color(150, 95, 95, 102)
-			: Gdiplus::Color(180, 165, 165, 172);
+			? Gdiplus::Color(145, 96, 96, 104)
+			: Gdiplus::Color(175, 168, 168, 176);
 
 		const float diameter = 12.0f * scale;
 
@@ -555,7 +676,7 @@ namespace ModernUI
 			if (dot.buttonId == 3 && isPinned)
 			{
 				const float ringExpand = 2.2f * scale;
-				Gdiplus::Pen pinRing(Gdiplus::Color(180, 39, 201, 63), 1.4f * scale);
+				Gdiplus::Pen pinRing(Gdiplus::Color(175, 40, 200, 64), 1.35f * scale);
 				g.DrawEllipse(&pinRing, x - ringExpand, y - ringExpand, diameter + ringExpand * 2.0f, diameter + ringExpand * 2.0f);
 			}
 
@@ -583,7 +704,6 @@ namespace ModernUI
 				}
 				else
 				{
-					// Plus / Pin indicator inside green traffic light
 					g.DrawLine(&glyphPen, cx - r, cy, cx + r, cy);
 					g.DrawLine(&glyphPen, cx, cy - r, cx, cy + r);
 				}
@@ -651,8 +771,8 @@ namespace ModernUI
 		case ModernIcon::Menu:
 		{
 			Gdiplus::SolidBrush dotBrush(color);
-			const float dr = (std::max)(1.3f, s * 0.075f);
-			const float spacing = s * 0.26f;
+			const float dr = (std::max)(1.3f, s * 0.08f);
+			const float spacing = s * 0.27f;
 			for (int i = -1; i <= 1; ++i)
 			{
 				const float dx = cx + i * spacing;
@@ -662,7 +782,6 @@ namespace ModernUI
 		}
 		case ModernIcon::Groups:
 		{
-			// Clean minimalist folder outline
 			const float l = cx - s * 0.34f;
 			const float t = cy - s * 0.26f;
 			const float w = s * 0.68f;
@@ -680,19 +799,19 @@ namespace ModernUI
 		}
 		case ModernIcon::Palette:
 		{
-			// Four-circle theme/swatch grid
-			Gdiplus::SolidBrush b(color);
-			const float rad = s * 0.12f;
-			const float off = s * 0.17f;
-			g.DrawEllipse(&pen, cx - off - rad, cy - off - rad, rad * 2.0f, rad * 2.0f);
-			g.FillEllipse(&b, cx + off - rad, cy - off - rad, rad * 2.0f, rad * 2.0f);
-			g.FillEllipse(&b, cx - off - rad, cy + off - rad, rad * 2.0f, rad * 2.0f);
-			g.DrawEllipse(&pen, cx + off - rad, cy + off - rad, rad * 2.0f, rad * 2.0f);
+			// Clean half-filled contrast / appearance circle (universal Light/Dark theme icon)
+			const float rad = s * 0.34f;
+			const float d = rad * 2.0f;
+			g.DrawEllipse(&pen, cx - rad, cy - rad, d, d);
+
+			Gdiplus::GraphicsPath halfPath;
+			halfPath.AddPie(cx - rad, cy - rad, d, d, -90.0f, 180.0f);
+			Gdiplus::SolidBrush fillBrush(color);
+			g.FillPath(&fillBrush, &halfPath);
 			break;
 		}
 		case ModernIcon::Pin:
 		{
-			// Minimalist vertical pushpin
 			const float topY = cy - s * 0.30f;
 			const float midY = cy + s * 0.04f;
 			g.DrawLine(&pen, cx - s * 0.16f, topY, cx + s * 0.16f, topY);
@@ -703,9 +822,10 @@ namespace ModernUI
 			break;
 		}
 		case ModernIcon::Star:
+		case ModernIcon::StarFilled:
 		{
-			const float outerR = s * 0.34f;
-			const float innerR = s * 0.15f;
+			const float outerR = s * 0.38f;
+			const float innerR = s * 0.17f;
 			Gdiplus::PointF pts[10];
 			for (int i = 0; i < 10; ++i)
 			{
@@ -713,7 +833,92 @@ namespace ModernUI
 				const float rad = (i % 2 == 0) ? outerR : innerR;
 				pts[i] = Gdiplus::PointF(cx + cosf(angle) * rad, cy + sinf(angle) * rad);
 			}
-			g.DrawPolygon(&pen, pts, 10);
+			if (icon == ModernIcon::StarFilled)
+			{
+				Gdiplus::SolidBrush b(color);
+				g.FillPolygon(&b, pts, 10);
+			}
+			else
+			{
+				g.DrawPolygon(&pen, pts, 10);
+			}
+			break;
+		}
+		case ModernIcon::StickyPin:
+		{
+			// Crisp angled modern pushpin icon for sticky/pinned clips
+			Gdiplus::SolidBrush b(color);
+			const float u = s * 0.08f;
+			Gdiplus::PointF head[4] = {
+				Gdiplus::PointF(cx + 0.2f * u, cy - 4.2f * u),
+				Gdiplus::PointF(cx + 4.2f * u, cy - 0.2f * u),
+				Gdiplus::PointF(cx + 2.8f * u, cy + 1.2f * u),
+				Gdiplus::PointF(cx - 1.2f * u, cy - 2.8f * u)
+			};
+			g.FillPolygon(&b, head, 4);
+
+			Gdiplus::PointF body[4] = {
+				Gdiplus::PointF(cx - 0.6f * u, cy - 2.2f * u),
+				Gdiplus::PointF(cx + 2.2f * u, cy + 0.6f * u),
+				Gdiplus::PointF(cx + 0.2f * u, cy + 2.6f * u),
+				Gdiplus::PointF(cx - 2.6f * u, cy - 0.2f * u)
+			};
+			g.FillPolygon(&b, body, 4);
+
+			Gdiplus::Pen needlePen(color, (std::max)(1.3f, s * 0.11f));
+			needlePen.SetStartCap(Gdiplus::LineCapRound);
+			needlePen.SetEndCap(Gdiplus::LineCapRound);
+			g.DrawLine(&needlePen, cx - 1.2f * u, cy + 1.2f * u, cx - 4.0f * u, cy + 4.0f * u);
+			break;
+		}
+		case ModernIcon::FolderFilled:
+		{
+			const float l = cx - s * 0.36f;
+			const float t = cy - s * 0.28f;
+			const float w = s * 0.72f;
+			const float h = s * 0.56f;
+			Gdiplus::PointF pts[6] = {
+				Gdiplus::PointF(l, t + h * 0.14f),
+				Gdiplus::PointF(l + w * 0.38f, t + h * 0.14f),
+				Gdiplus::PointF(l + w * 0.50f, t + h * 0.30f),
+				Gdiplus::PointF(l + w, t + h * 0.30f),
+				Gdiplus::PointF(l + w, t + h),
+				Gdiplus::PointF(l, t + h)
+			};
+			Gdiplus::SolidBrush b(color);
+			g.FillPolygon(&b, pts, 6);
+			break;
+		}
+		case ModernIcon::InFolder:
+		{
+			const float l = cx - s * 0.34f;
+			const float t = cy - s * 0.24f;
+			const float w = s * 0.68f;
+			const float h = s * 0.50f;
+			Gdiplus::PointF pts[6] = {
+				Gdiplus::PointF(l, t + h * 0.16f),
+				Gdiplus::PointF(l + w * 0.36f, t + h * 0.16f),
+				Gdiplus::PointF(l + w * 0.48f, t + h * 0.30f),
+				Gdiplus::PointF(l + w, t + h * 0.30f),
+				Gdiplus::PointF(l + w, t + h),
+				Gdiplus::PointF(l, t + h)
+			};
+			g.DrawPolygon(&pen, pts, 6);
+			break;
+		}
+		case ModernIcon::ShortcutKey:
+		{
+			// Crisp lightning / hotkey badge
+			Gdiplus::PointF bolt[6] = {
+				Gdiplus::PointF(cx + s * 0.06f, cy - s * 0.38f),
+				Gdiplus::PointF(cx - s * 0.24f, cy + s * 0.04f),
+				Gdiplus::PointF(cx - s * 0.02f, cy + s * 0.04f),
+				Gdiplus::PointF(cx - s * 0.08f, cy + s * 0.38f),
+				Gdiplus::PointF(cx + s * 0.24f, cy - s * 0.04f),
+				Gdiplus::PointF(cx + s * 0.02f, cy - s * 0.04f)
+			};
+			Gdiplus::SolidBrush b(color);
+			g.FillPolygon(&b, bolt, 6);
 			break;
 		}
 		}

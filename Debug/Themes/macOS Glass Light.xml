@@ -2,7 +2,7 @@
 	<WindowStyle>MacOS</WindowStyle>
 	<GlassMode>Acrylic</GlassMode>
 	<GlassTintColor>#F5F7FA</GlassTintColor>
-	<GlassTintAlpha>160</GlassTintAlpha>
+	<GlassTintAlpha>75</GlassTintAlpha>
 	<IsDarkTheme>0</IsDarkTheme>
 	<SearchBarPosition>Top</SearchBarPosition>
 	<ForceCaptionTop>1</ForceCaptionTop>
@@ -10,14 +10,14 @@
 	<FontFamily>Segoe UI Variable Text</FontFamily>
 
 	<CornerRadius>12</CornerRadius>
-	<ItemCornerRadius>7</ItemCornerRadius>
+	<ItemCornerRadius>8</ItemCornerRadius>
 	<SearchCornerRadius>8</SearchCornerRadius>
 	<WindowPadding>10</WindowPadding>
 	<ItemPaddingX>10</ItemPaddingX>
 	<ItemPaddingY>6</ItemPaddingY>
 	<ItemGap>4</ItemGap>
-	<HeaderHeight>36</HeaderHeight>
-	<FooterHeight>26</FooterHeight>
+	<HeaderHeight>38</HeaderHeight>
+	<FooterHeight>28</FooterHeight>
 
 	<MainWindowBG>#F5F7FA</MainWindowBG>
 	<HeaderBG>#EEF1F6</HeaderBG>
@@ -33,7 +33,7 @@
 	<CaptionLeftNotConnected>#EEF1F6</CaptionLeftNotConnected>
 	<CaptionRightNotConnected>#FF9500</CaptionRightNotConnected>
 	<CaptionTextColor>#111114</CaptionTextColor>
-	<CaptionSize>36</CaptionSize>
+	<CaptionSize>38</CaptionSize>
 	<CaptionFontSize>14</CaptionFontSize>
 
 	<Border>#C8CCD4</Border>

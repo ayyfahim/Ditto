@@ -1,7 +1,7 @@
 <Ditto_Theme_File Version="4" Author="Ditto Modern UI" Notes="Sleek macOS dark appearance with traffic lights, Spotlight search, and soft rounded cards">
 	<WindowStyle>MacOS</WindowStyle>
 	<GlassMode>None</GlassMode>
-	<GlassTintColor>#1E1E22</GlassTintColor>
+	<GlassTintColor>#1C1C1E</GlassTintColor>
 	<GlassTintAlpha>255</GlassTintAlpha>
 	<IsDarkTheme>1</IsDarkTheme>
 	<SearchBarPosition>Top</SearchBarPosition>
@@ -10,72 +10,72 @@
 	<FontFamily>Segoe UI Variable Text</FontFamily>
 
 	<CornerRadius>12</CornerRadius>
-	<ItemCornerRadius>7</ItemCornerRadius>
+	<ItemCornerRadius>8</ItemCornerRadius>
 	<SearchCornerRadius>8</SearchCornerRadius>
 	<WindowPadding>10</WindowPadding>
 	<ItemPaddingX>10</ItemPaddingX>
 	<ItemPaddingY>6</ItemPaddingY>
 	<ItemGap>4</ItemGap>
-	<HeaderHeight>36</HeaderHeight>
-	<FooterHeight>26</FooterHeight>
+	<HeaderHeight>38</HeaderHeight>
+	<FooterHeight>28</FooterHeight>
 
-	<MainWindowBG>#1E1E22</MainWindowBG>
-	<HeaderBG>#25252A</HeaderBG>
+	<MainWindowBG>#1C1C1E</MainWindowBG>
+	<HeaderBG>#242426</HeaderBG>
 	<HeaderTextColor>#F5F5F7</HeaderTextColor>
-	<HeaderDividerColor>#33333B</HeaderDividerColor>
-	<FooterBG>#25252A</FooterBG>
+	<HeaderDividerColor>#323236</HeaderDividerColor>
+	<FooterBG>#242426</FooterBG>
 	<FooterTextColor>#98989F</FooterTextColor>
 
-	<CaptionLeft>#25252A</CaptionLeft>
-	<CaptionRight>#25252A</CaptionRight>
-	<CaptionLeftTopMost>#25252A</CaptionLeftTopMost>
-	<CaptionRightTopMost>#25252A</CaptionRightTopMost>
-	<CaptionLeftNotConnected>#25252A</CaptionLeftNotConnected>
+	<CaptionLeft>#242426</CaptionLeft>
+	<CaptionRight>#242426</CaptionRight>
+	<CaptionLeftTopMost>#242426</CaptionLeftTopMost>
+	<CaptionRightTopMost>#242426</CaptionRightTopMost>
+	<CaptionLeftNotConnected>#242426</CaptionLeftNotConnected>
 	<CaptionRightNotConnected>#FF9F0A</CaptionRightNotConnected>
 	<CaptionTextColor>#F5F5F7</CaptionTextColor>
-	<CaptionSize>36</CaptionSize>
+	<CaptionSize>38</CaptionSize>
 	<CaptionFontSize>14</CaptionFontSize>
 
-	<Border>#3E3E46</Border>
+	<Border>#3D3D42</Border>
 	<BorderTopMost>#0A84FF</BorderTopMost>
 	<BorderNotConnected>#FF9F0A</BorderNotConnected>
 
-	<SearchBoxBG>#2C2C32</SearchBoxBG>
-	<SearchBoxBorder>#3E3E46</SearchBoxBorder>
+	<SearchBoxBG>#2A2A2E</SearchBoxBG>
+	<SearchBoxBorder>#3A3A40</SearchBoxBorder>
 	<SearchBoxPlaceholder>#8E8E93</SearchBoxPlaceholder>
 	<SearchBoxIconColor>#98989F</SearchBoxIconColor>
-	<SearchTextBoxFocusBG>#2C2C32</SearchTextBoxFocusBG>
+	<SearchTextBoxFocusBG>#2E2E33</SearchTextBoxFocusBG>
 	<SearchTextBoxFocusText>#FFFFFF</SearchTextBoxFocusText>
 	<SearchTextBoxFocusBorder>#0A84FF</SearchTextBoxFocusBorder>
 	<SearchTextHighlight>#64D2FF</SearchTextHighlight>
 
-	<ListBoxOddRowsBG>#1E1E22</ListBoxOddRowsBG>
-	<ListBoxEvenRowsBG>#1E1E22</ListBoxEvenRowsBG>
+	<ListBoxOddRowsBG>#1C1C1E</ListBoxOddRowsBG>
+	<ListBoxEvenRowsBG>#1C1C1E</ListBoxEvenRowsBG>
 	<ListBoxOddRowsText>#F5F5F7</ListBoxOddRowsText>
 	<ListBoxEvenRowsText>#F5F5F7</ListBoxEvenRowsText>
-	<ListBoxHoverBG>#2A2A31</ListBoxHoverBG>
+	<ListBoxHoverBG>#2A2A2F</ListBoxHoverBG>
 	<ListBoxHoverText>#FFFFFF</ListBoxHoverText>
 	<ListBoxSelectedBG>#0A84FF</ListBoxSelectedBG>
-	<ListBoxSelectedNoFocusBG>#36363E</ListBoxSelectedNoFocusBG>
+	<ListBoxSelectedNoFocusBG>#323238</ListBoxSelectedNoFocusBG>
 	<ListBoxSelectedText>#FFFFFF</ListBoxSelectedText>
 	<ListBoxSelectedNoFocusText>#F5F5F7</ListBoxSelectedNoFocusText>
-	<ItemDividerColor>#2E2E36</ItemDividerColor>
+	<ItemDividerColor>#2C2C32</ItemDividerColor>
 
 	<AccentColor>#0A84FF</AccentColor>
 	<ClipPastedColor>#30D158</ClipPastedColor>
 	<ListSmallQuickPasteIndexColor>#AEAEB2</ListSmallQuickPasteIndexColor>
-	<KeyBadgeBG>#32323A</KeyBadgeBG>
+	<KeyBadgeBG>#2E2E34</KeyBadgeBG>
 	<KeyBadgeText>#AEAEB2</KeyBadgeText>
-	<KeyBadgeBorder>#44444E</KeyBadgeBorder>
+	<KeyBadgeBorder>#42424A</KeyBadgeBorder>
 	<IconColor>#AEAEB2</IconColor>
-	<IconHoverBG>#383842</IconHoverBG>
+	<IconHoverBG>#383840</IconHoverBG>
 
-	<GroupTreeBG>#1E1E22</GroupTreeBG>
+	<GroupTreeBG>#1C1C1E</GroupTreeBG>
 	<GroupTreeText>#F5F5F7</GroupTreeText>
-	<DescriptionWindowBG>#1E1E22</DescriptionWindowBG>
+	<DescriptionWindowBG>#1C1C1E</DescriptionWindowBG>
 	<DescriptionWindowText>#F5F5F7</DescriptionWindowText>
 
-	<ScrollBarThumb>#585862</ScrollBarThumb>
-	<ScrollBarThumbHover>#7C7C88</ScrollBarThumbHover>
-	<ScrollBarTrack>#1E1E22</ScrollBarTrack>
+	<ScrollBarThumb>#63636A</ScrollBarThumb>
+	<ScrollBarThumbHover>#8E8E96</ScrollBarThumbHover>
+	<ScrollBarTrack>#1C1C1E</ScrollBarTrack>
 </Ditto_Theme_File>

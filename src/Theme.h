@@ -125,6 +125,9 @@ public:
 
 	CString LastError() const { return m_csLastError; }
 
+	static bool IsAutoThemeName(const CString& csTheme);
+	static CString ResolveAutoThemeName(const CString& csTheme);
+
 protected:
 	bool LoadElement(TiXmlElement *pParent, CStringA csNode, COLORREF &Color, int &intValue, bool bOptional = false);
 
@@ -132,6 +135,7 @@ protected:
 	bool LoadColor(TiXmlElement *pParent, CStringA csNode, COLORREF &Color, bool bOptional = false);
 	bool LoadString(TiXmlElement *pParent, CStringA csNode, CString &strValue);
 	void LoadWindowsAccentColor();
+	void ApplyModernWindowsAccent();
 
 protected:
 	COLORREF m_CaptionLeft;
@@ -222,6 +226,8 @@ protected:
 
 	__int64 m_LastWriteTime;
 	CString m_lastTheme;
+	bool m_lastFollowWindows;
+	COLORREF m_lastWindowsAccent;
 
 	void LoadDefaults();
 };

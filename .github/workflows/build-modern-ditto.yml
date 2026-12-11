@@ -38,3 +38,13 @@ jobs:
         with:
           name: DittoModernUI-x64
           path: DittoSetup/Output/DittoModernUI_x64.zip
+
+      - name: Capture Live Windows UI Screenshots
+        run: python tools/capture_ui_screenshots.py DittoSetup/Output/DittoModernUI_x64.zip ui_screenshots
+
+      - name: Upload UI Screenshots Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DittoUI-Screenshots
+          path: ui_screenshots/*.png
+

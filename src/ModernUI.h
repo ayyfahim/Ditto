@@ -18,7 +18,12 @@ enum class ModernIcon
 	Back,
 	Close,
 	Minimize,
-	Star
+	Star,
+	StarFilled,
+	StickyPin,
+	FolderFilled,
+	InFolder,
+	ShortcutKey
 };
 
 class ModernDIBBuffer
@@ -69,8 +74,10 @@ private:
 
 namespace ModernUI
 {
+	bool IsGlassBackdropActive(const CTheme& theme);
 	void ApplyWindowThemeEffects(HWND hWnd, const CTheme& theme, bool forceOpaqueClient = false);
 	void ApplyAppDarkMenuMode(bool isDark);
+	void ApplyControlTheme(HWND hWnd, bool isDark);
 
 	Gdiplus::Color ToGdipColor(COLORREF c, BYTE alpha = 255);
 	Gdiplus::RectF ToRectF(const CRect& rc);
@@ -92,6 +99,16 @@ namespace ModernUI
 		bool singleLine,
 		bool ellipsis,
 		bool onGlass);
+
+	void DrawClearTypeText(
+		ModernDIBBuffer& buf,
+		const CString& text,
+		const CRect& rect,
+		const CString& fontName,
+		int fontSizePx,
+		bool bold,
+		COLORREF color,
+		UINT dtFlags);
 
 	float MeasureGdipTextWidth(
 		Gdiplus::Graphics& g,
