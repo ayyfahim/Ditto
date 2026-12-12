@@ -134,8 +134,7 @@ namespace ModernUI
 		int maxLines,
 		const CString& searchQuery,
 		std::vector<ClearTypeLineLayout>& outLines,
-		float& outFirstLineCenterY,
-		bool onGlass = false);
+		float& outFirstLineCenterY);
 
 	void DrawClearTypeLines(
 		ModernDIBBuffer& buf,

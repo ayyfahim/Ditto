@@ -104,7 +104,7 @@ namespace
 		return std::make_unique<Gdiplus::Font>(Gdiplus::FontFamily::GenericSansSerif(), clampedPx, style, Gdiplus::UnitPixel);
 	}
 
-	HFONT CreateResolvedGdiFont(const CString& fontName, int fontSizePx, bool bold, bool onGlass = false)
+	HFONT CreateResolvedGdiFont(const CString& fontName, int fontSizePx, bool bold)
 	{
 		const int clampedPx = (std::max)(8, fontSizePx);
 		CString face = fontName;
@@ -120,7 +120,9 @@ namespace
 		lf.lfCharSet = DEFAULT_CHARSET;
 		lf.lfOutPrecision = OUT_DEFAULT_PRECIS;
 		lf.lfClipPrecision = CLIP_DEFAULT_PRECIS;
-		lf.lfQuality = onGlass ? ANTIALIASED_QUALITY : CLEARTYPE_QUALITY;
+		// Use the same hinted glyphs for measurement, opaque rows and glass.
+		// CompositeHintedMaskText collapses RGB coverage to grayscale before blending.
+		lf.lfQuality = CLEARTYPE_QUALITY;
 		lf.lfPitchAndFamily = DEFAULT_PITCH | FF_SWISS;
 		lstrcpyn(lf.lfFaceName, face, LF_FACESIZE);
 
@@ -684,7 +686,7 @@ namespace ModernUI
 			return;
 		}
 
-		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold, onGlass);
+		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold);
 		if (hFont == NULL)
 		{
 			return;
@@ -724,8 +726,7 @@ namespace ModernUI
 		int maxLines,
 		const CString& searchQuery,
 		std::vector<ClearTypeLineLayout>& outLines,
-		float& outFirstLineCenterY,
-		bool onGlass)
+		float& outFirstLineCenterY)
 	{
 		outLines.clear();
 		outFirstLineCenterY = static_cast<float>(rcCard.top) + static_cast<float>(rcCard.Height()) * 0.5f;
@@ -735,13 +736,13 @@ namespace ModernUI
 			return;
 		}
 
-		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold, onGlass);
+		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold);
 		if (hFont == NULL)
 		{
 			return;
 		}
 		HFONT hBoldFont = (!searchQuery.IsEmpty() && !bold)
-			? CreateResolvedGdiFont(fontName, fontSizePx, true, onGlass)
+			? CreateResolvedGdiFont(fontName, fontSizePx, true)
 			: NULL;
 
 		HFONT hOldFont = static_cast<HFONT>(::SelectObject(hdc, hFont));
@@ -960,12 +961,12 @@ namespace ModernUI
 			return;
 		}
 
-		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold, onGlass);
+		HFONT hFont = CreateResolvedGdiFont(fontName, fontSizePx, bold);
 		if (hFont == NULL)
 		{
 			return;
 		}
-		HFONT hBoldFont = bold ? NULL : CreateResolvedGdiFont(fontName, fontSizePx, true, onGlass);
+		HFONT hBoldFont = bold ? NULL : CreateResolvedGdiFont(fontName, fontSizePx, true);
 
 		if (onGlass)
 		{

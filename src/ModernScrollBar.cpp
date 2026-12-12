@@ -90,9 +90,7 @@ void CModernScrollBar::UpdateScrollBar()
 	// Modern card layout uses single-column ellipsized rows; never show horizontal scrollbar
 	if (isModern && m_orientation == ScrollBarOrientation::Horizontal)
 	{
-		m_isVisible = false;
-		if (IsWindowVisible())
-			ShowWindow(SW_HIDE);
+		Hide(false);
 		return;
 	}
 
@@ -106,9 +104,7 @@ void CModernScrollBar::UpdateScrollBar()
 
 	if (!needsScrollBar)
 	{
-		m_isVisible = false;
-		if (IsWindowVisible())
-			ShowWindow(SW_HIDE);
+		Hide(false);
 		return;
 	}
 
@@ -498,7 +494,7 @@ void CModernScrollBar::OnLButtonDown(UINT nFlags, CPoint point)
 			{
 				m_pListCtrl->SendMessage(WM_VSCROLL, SB_PAGEUP, 0);
 			}
-			else if (point.y > thumbRect.bottom)
+			else if (point.y >= thumbRect.bottom)
 			{
 				m_pListCtrl->SendMessage(WM_VSCROLL, SB_PAGEDOWN, 0);
 			}
@@ -513,7 +509,7 @@ void CModernScrollBar::OnLButtonDown(UINT nFlags, CPoint point)
 			{
 				m_pListCtrl->Scroll(CSize(-pageWidth, 0));
 			}
-			else if (point.x > thumbRect.right)
+			else if (point.x >= thumbRect.right)
 			{
 				m_pListCtrl->Scroll(CSize(pageWidth, 0));
 			}
@@ -699,6 +695,12 @@ void CModernScrollBar::Hide(bool animate)
 	m_isVisible = false;
 	if (m_hWnd)
 	{
+		// A resize or filter can remove the scroll range before button-up.
+		m_isDragging = false;
+		m_isMouseOver = false;
+		m_trackingMouse = false;
+		if (::GetCapture() == m_hWnd)
+			ReleaseCapture();
 		if (IsWindowVisible())
 			ShowWindow(SW_HIDE);
 		KillTimer(TIMER_AUTO_HIDE);

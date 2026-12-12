@@ -27,6 +27,12 @@ dwmapi = ctypes.windll.dwmapi
 
 # Win32 constants
 WM_SETTEXT = 0x000C
+LVM_GETITEMCOUNT = 0x1004
+LVM_GETTOPINDEX = 0x1027
+LVM_GETCOUNTPERPAGE = 0x1028
+WM_MOUSEMOVE = 0x0200
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
 WM_MOUSEWHEEL = 0x020A
 WM_SETTINGCHANGE = 0x001A
 EM_SETSEL = 0x00B1
@@ -359,6 +365,39 @@ def stop_ditto(ditto_exe, proc):
     time.sleep(0.5)
 
 
+def check_scroll_position(hwnd_list, bottom):
+    count, page, top = (
+        user32.SendMessageW(hwnd_list, msg, 0, 0)
+        for msg in (LVM_GETITEMCOUNT, LVM_GETCOUNTPERPAGE, LVM_GETTOPINDEX)
+    )
+    expected = count - page if bottom else 0
+    if not 0 < page < count or top != expected:
+        raise RuntimeError(f"Unexpected scroll position: {top=}, {expected=}, {page=}, {count=}")
+
+
+def drag_scrollbar_to_top(hwnd, hwnd_list):
+    # The MFC overlay has a generated class name. Find its narrow, tall child window.
+    child = None
+    rc = RECT()
+    while True:
+        child = user32.FindWindowExW(hwnd, child, None, None)
+        if not child:
+            raise RuntimeError("Visible vertical scrollbar missing after resize")
+        if user32.IsWindowVisible(child) and user32.GetWindowRect(child, ctypes.byref(rc)):
+            width, height = rc.right - rc.left, rc.bottom - rc.top
+            if 0 < width <= 24 and height > 150:
+                break
+
+    x = width // 2
+    user32.SendMessageW(child, WM_LBUTTONDOWN, 1, ((height - 6) << 16) | x)
+    try:
+        for y in (height // 2, 1):
+            user32.SendMessageW(child, WM_MOUSEMOVE, 1, (y << 16) | x)
+    finally:
+        user32.SendMessageW(child, WM_LBUTTONUP, 0, (1 << 16) | x)
+    check_scroll_position(hwnd_list, bottom=False)
+
+
 def main():
     if len(sys.argv) < 3:
         print("Usage: capture_ui_screenshots.py <portable_zip> <output_dir>")
@@ -419,42 +458,46 @@ def main():
 
         # 03: Scroll to very bottom via WM_MOUSEWHEEL (verifies last row isn't clipped & thumb hits bottom)
         hwnd_list = user32.FindWindowExW(hwnd, 0, "SysListView32", None)
-        if hwnd_list:
-            rc_list = RECT()
-            user32.GetWindowRect(hwnd_list, ctypes.byref(rc_list))
-            cx = (rc_list.left + rc_list.right) // 2
-            cy = (rc_list.top + rc_list.bottom) // 2
-            lparam = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
-            for _ in range(18):
-                wparam = ((-WHEEL_DELTA) & 0xFFFF) << 16
-                user32.SendMessageW(hwnd_list, WM_MOUSEWHEEL, wparam, lparam)
-                time.sleep(0.04)
-            time.sleep(0.4)
+        if not hwnd_list:
+            raise RuntimeError("Clip list missing after resize")
+        rc_list = RECT()
+        user32.GetWindowRect(hwnd_list, ctypes.byref(rc_list))
+        cx = (rc_list.left + rc_list.right) // 2
+        cy = (rc_list.top + rc_list.bottom) // 2
+        lparam = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
+        for _ in range(18):
+            wparam = ((-WHEEL_DELTA) & 0xFFFF) << 16
+            user32.SendMessageW(hwnd_list, WM_MOUSEWHEEL, wparam, lparam)
+            time.sleep(0.04)
+        time.sleep(0.4)
+        check_scroll_position(hwnd_list, bottom=True)
         capture_window_png(hwnd, os.path.join(out_dir, "03_macos_dark_scrolled_bottom.png"))
+
+        drag_scrollbar_to_top(hwnd, hwnd_list)
+        time.sleep(0.3)
+        capture_window_png(hwnd, os.path.join(out_dir, "03b_macos_dragged_top.png"))
 
         # 04: Focused search box + multi-line/single-line highlight + empty list area below results
         hwnd_edit = user32.FindWindowExW(hwnd, 0, "Edit", None)
-        if hwnd_edit:
-            focus_window_control(hwnd_edit)
-            send_string_message(hwnd_edit, WM_SETTEXT, 0, "github")
-            user32.SendMessageW(hwnd_edit, EM_SETSEL, 6, 6)
-            time.sleep(0.7)
+        if not hwnd_edit:
+            raise RuntimeError("Search edit missing")
+        focus_window_control(hwnd_edit)
+        send_string_message(hwnd_edit, WM_SETTEXT, 0, "github")
+        user32.SendMessageW(hwnd_edit, EM_SETSEL, 6, 6)
+        time.sleep(0.7)
         capture_window_png(hwnd, os.path.join(out_dir, "04_macos_dark_search.png"))
 
         # 05: Empty search state ("No matching clips")
-        if hwnd_edit:
-            focus_window_control(hwnd_edit)
-            send_string_message(hwnd_edit, WM_SETTEXT, 0, "zzzznotfound")
-            user32.SendMessageW(hwnd_edit, EM_SETSEL, 12, 12)
-            time.sleep(0.7)
+        focus_window_control(hwnd_edit)
+        send_string_message(hwnd_edit, WM_SETTEXT, 0, "zzzznotfound")
+        user32.SendMessageW(hwnd_edit, EM_SETSEL, 12, 12)
+        time.sleep(0.7)
         capture_window_png(hwnd, os.path.join(out_dir, "05_macos_dark_empty_search.png"))
 
         # 06: Clear search, focus list, then LIVE switch Windows Dark -> Light while open!
-        if hwnd_edit:
-            send_string_message(hwnd_edit, WM_SETTEXT, 0, "")
-            time.sleep(0.5)
-        if hwnd_list:
-            focus_window_control(hwnd_list)
+        send_string_message(hwnd_edit, WM_SETTEXT, 0, "")
+        time.sleep(0.5)
+        focus_window_control(hwnd_list)
         user32.MoveWindow(hwnd, 100, 60, 480, 540, True)
         set_windows_light_mode(True)
         send_string_message(hwnd, WM_SETTINGCHANGE, 0, "ImmersiveColorSet")

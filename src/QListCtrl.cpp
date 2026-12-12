@@ -794,8 +794,7 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 						m_linesPerRow,
 						m_searchText,
 						clearTypeLines,
-						indicatorCenterY,
-						textOnGlass);
+						indicatorCenterY);
 				}
 
 				CRect rcTextArea = rcMedia;
@@ -947,8 +946,7 @@ void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)
 							m_linesPerRow,
 							m_searchText,
 							clearTypeLines,
-							indicatorCenterY,
-							textOnGlass);
+							indicatorCenterY);
 						if (!clearTypeLines.empty())
 						{
 							const COLORREF hlTextCol = activeMacSelection ? RGB(255, 255, 255) : theme.SearchTextHighlight();
